@@ -317,15 +317,14 @@ internal fun shouldScheduleLiveFirstFrameTimeout(
     !hasPlaybackReady &&
     hasAlternativeSource
 
-/** 自动小窗只接管仍有播放意图的有效直播，退出即停开关优先。 */
+/** 直播间「退出直播间时开启小窗」独立于普通视频的「离开播放页后停止」，仅接管仍有播放意图的有效直播。 */
 internal fun shouldAutoEnterLiveMiniPlayer(
     enabled: Boolean,
     isActive: Boolean,
     isMatchingLiveRoom: Boolean,
     playWhenReady: Boolean,
     playbackState: Int,
-    stopPlaybackOnExit: Boolean,
-): Boolean = enabled && isActive && isMatchingLiveRoom && playWhenReady && !stopPlaybackOnExit &&
+): Boolean = enabled && isActive && isMatchingLiveRoom && playWhenReady &&
     (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING)
 
 internal data class LiveFastestProbedTarget(

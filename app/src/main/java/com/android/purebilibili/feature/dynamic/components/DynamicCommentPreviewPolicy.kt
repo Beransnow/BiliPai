@@ -5,10 +5,32 @@ import com.android.purebilibili.core.util.BilibiliNavigationTargetParser
 import com.android.purebilibili.core.util.IdUtils
 import com.android.purebilibili.core.util.decodeUrlComponentCompat
 import com.android.purebilibili.core.util.encodeUrlComponentCompat
+import com.android.purebilibili.data.model.response.DynamicAuthorModule
 import com.android.purebilibili.data.model.response.DynamicInteractionItem
 import com.android.purebilibili.data.model.response.DynamicItem
 import com.android.purebilibili.feature.dynamic.resolveDynamicCommentTarget
 import java.net.URI
+
+internal fun resolveDynamicInteractionCommentMid(item: DynamicInteractionItem): Long {
+    if (item.comment_mid > 0L) return item.comment_mid
+    item.faces.firstOrNull { it.mid > 0L }?.mid?.let { return it }
+    val firstAt = item.desc?.rich_text_nodes?.firstOrNull { it.type == "RICH_TEXT_NODE_TYPE_AT" }
+    firstAt?.rid?.toLongOrNull()?.takeIf { it > 0L }?.let { return it }
+    return 0L
+}
+
+internal fun resolveDynamicInteractionCommentFace(
+    item: DynamicInteractionItem,
+    dynamicAuthor: DynamicAuthorModule? = null,
+): String {
+    if (item.face.isNotBlank()) return item.face
+    item.faces.firstOrNull { it.face.isNotBlank() }?.face?.let { return it }
+    val commentMid = resolveDynamicInteractionCommentMid(item)
+    if (commentMid > 0L && dynamicAuthor != null && dynamicAuthor.mid == commentMid && dynamicAuthor.face.isNotBlank()) {
+        return dynamicAuthor.face
+    }
+    return ""
+}
 
 internal data class DynamicInteractionPreview(
     val item: DynamicInteractionItem,

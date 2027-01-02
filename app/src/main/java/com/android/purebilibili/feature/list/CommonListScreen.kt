@@ -196,7 +196,11 @@ import com.android.purebilibili.core.ui.rememberAppTopChromePolicy
 import com.android.purebilibili.core.ui.components.AppLiquidAwareSearchField
 import com.android.purebilibili.core.ui.animation.DissolveAnimationPreset
 import com.android.purebilibili.core.ui.animation.MaybeDissolvableVideoCard
+import com.android.purebilibili.core.ui.animation.animationPreset
 import com.android.purebilibili.core.ui.animation.jiggleOnDissolve
+import com.android.purebilibili.core.store.CardRemovalDissolveMode
+import com.android.purebilibili.core.ui.LocalSystemReduceMotion
+import androidx.lifecycle.compose.currentStateAsState
 import com.android.purebilibili.core.ui.LocalAnimatedVisibilityScope
 import com.android.purebilibili.core.ui.LocalSharedTransitionScope
 import com.android.purebilibili.navigation3.rememberSystemWindowNavigationControl
@@ -498,10 +502,20 @@ fun CommonListScreen(
     val historyDeleteSession by historyViewModel?.deleteSession?.collectAsStateWithLifecycle()
         ?: androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<HistoryDeleteSession?>(null) }
     val historyEntryVisible = top.yukonga.miuix.kmp.nav.core.LocalNavEntryContentVisible.current
-    val historyVisualWorkActive = com.android.purebilibili.core.ui.rememberVisualWorkActive()
-    val historySurfaceActive = historyEntryVisible && historyVisualWorkActive
-    LaunchedEffect(historyViewModel, historySurfaceActive, historyDeleteSession != null) {
-        if (historyViewModel != null && !historySurfaceActive && historyDeleteSession != null) {
+    val historyPageAllowed = com.android.purebilibili.core.ui.LocalVisualWorkAllowed.current
+    val historyLifecycleState by androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val historyHostResumed = historyLifecycleState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+    val shouldFinalizeHistoryDeleteForSurface = shouldFinalizeHistoryDeleteSessionForSurface(
+        entryVisible = historyEntryVisible,
+        pageAllowed = historyPageAllowed,
+        resumed = historyHostResumed,
+    )
+    val systemReduceMotion = LocalSystemReduceMotion.current
+    val historyDissolveEnabled = homeSettings.cardRemovalDissolveMode != CardRemovalDissolveMode.OFF &&
+        !systemReduceMotion
+    val historyDissolvePreset = homeSettings.cardRemovalDissolveMode.animationPreset
+    LaunchedEffect(historyViewModel, shouldFinalizeHistoryDeleteForSurface, historyDeleteSession != null) {
+        if (historyViewModel != null && shouldFinalizeHistoryDeleteForSurface && historyDeleteSession != null) {
             historyViewModel.finalizeActiveDeleteSessionImmediately()
         }
     }
@@ -1581,6 +1595,7 @@ fun CommonListScreen(
                                 hasMoreSearchResults = historyHasMore,
                                 isLoadingMoreSearchResults = historyIsLoadingMore,
                                 historyDeleteSession = historyDeleteSession,
+                                historyDissolvePreset = historyDissolvePreset,
                                 historyBatchMode = isHistoryBatchMode,
                                 historySelectedKeys = selectedHistoryKeys,
                                 resolveHistoryItemKey = { video -> historyViewModel.resolveHistoryRenderKey(video) },
@@ -2452,6 +2467,18 @@ fun CommonListScreen(
                             (historyFilterChrome.heightDp * 0.8f).dp
                         }
                         val sectionLabelFontSize = appTabLabelFontSize()
+                        val isAnyFavoriteSelectionMode = isFavoriteBatchMode ||
+                            isFavoriteFolderSelectionMode ||
+                            isFavoriteCategorySelectionMode
+                        val favoriteSectionTabsAlpha = androidx.compose.animation.core.animateFloatAsState(
+                            targetValue = if (isAnyFavoriteSelectionMode) 0.5f else 1f,
+                            animationSpec = if (systemReduceMotion) {
+                                androidx.compose.animation.core.snap()
+                            } else {
+                                AppMotionTokens.standardSpec()
+                            },
+                            label = "favoriteSectionTabsAlpha",
+                        )
                         AnimatedVisibility(
                             visible = commonListHeaderCollapseMode == CommonListHeaderCollapseMode.ALWAYS_VISIBLE ||
                                 commonListTabsVisible,
@@ -2461,12 +2488,15 @@ fun CommonListScreen(
                             Column {
                                 AppLiquidAwareTabRow(
                                     liquidGlassAdaptIndicatorToLabel = !glassEnabled,
+                                    liquidGlassAllowHorizontalOverflow = false,
                                     role = com.android.purebilibili.core.ui.components.AppTabRowRole.SECONDARY,
                                     options = favoriteSectionOptions,
                                     selectedValue = favoriteSection,
+                                    enabled = !isAnyFavoriteSelectionMode,
                                     onSelectionChange = { section ->
                                         if (favoriteSection != section) {
                                             favoriteCategoryViewModel?.clearSelection()
+                                            exitFavoriteFolderSelection()
                                             genericFavoriteCategoryGridState.requestScrollToItem(0)
                                             favoriteSection = section
                                             favoriteBrowseSection = FavoriteBrowseSection.OWNED
@@ -2483,26 +2513,38 @@ fun CommonListScreen(
                                     tapPressRefractionEnabled = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .graphicsLayer { alpha = favoriteSectionTabsAlpha.value }
                                         .padding(horizontal = AppSpacingTokens.Medium),
                                     miuixBackdrop = visibleHeaderBackdrop,
                                 )
-                                if (favoriteCategoryViewModel != null && favoriteCategoryState != null) {
-                                    FavoriteCategoryHeaderFilters(
-                                        state = favoriteCategoryState,
-                                        onPgcStatusSelected = { status ->
-                                            if (status != favoriteCategoryState.pgcStatus) {
-                                                favoriteCategoryViewModel.selectPgcStatus(status)
-                                            } else if (favoriteCategoryState.items.isNotEmpty()) {
-                                                coroutineScope.launch { favoriteCategoryGridState.animateScrollToTop() }
-                                            }
-                                        },
-                                        onPublishedNotesSelected = favoriteCategoryViewModel::selectPublishedNotes,
-                                        modifier = Modifier.padding(top = AppSpacingTokens.Small),
-                                        height = if (useNativeMd3Tabs) sectionTabHeight else
-                                            AppChromeSizeTokens.BottomBarMatchedSegmentedControlHeightDp.dp,
-                                        labelFontSize = if (useNativeMd3Tabs) sectionLabelFontSize else
-                                            androidx.compose.ui.unit.TextUnit.Unspecified,
-                                    )
+                                val showFavoriteCategorySubFilters = favoriteCategoryViewModel != null &&
+                                    favoriteCategoryState != null &&
+                                    (favoriteCategoryState.isPgc || favoriteCategoryState.section == FavoriteSection.NOTE)
+                                AnimatedVisibility(
+                                    visible = showFavoriteCategorySubFilters,
+                                    enter = expandVertically() + fadeIn(),
+                                    exit = shrinkVertically() + fadeOut(),
+                                ) {
+                                    if (favoriteCategoryViewModel != null && favoriteCategoryState != null) {
+                                        FavoriteCategoryHeaderFilters(
+                                            state = favoriteCategoryState,
+                                            onPgcStatusSelected = { status ->
+                                                if (status != favoriteCategoryState.pgcStatus) {
+                                                    favoriteCategoryViewModel.selectPgcStatus(status)
+                                                } else if (favoriteCategoryState.items.isNotEmpty()) {
+                                                    coroutineScope.launch { favoriteCategoryGridState.animateScrollToTop() }
+                                                }
+                                            },
+                                            onPublishedNotesSelected = favoriteCategoryViewModel::selectPublishedNotes,
+                                            modifier = Modifier
+                                                .graphicsLayer { alpha = favoriteSectionTabsAlpha.value }
+                                                .padding(top = AppSpacingTokens.Small),
+                                            height = if (useNativeMd3Tabs) sectionTabHeight else
+                                                AppChromeSizeTokens.BottomBarMatchedSegmentedControlHeightDp.dp,
+                                            labelFontSize = if (useNativeMd3Tabs) sectionLabelFontSize else
+                                                androidx.compose.ui.unit.TextUnit.Unspecified,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2623,6 +2665,7 @@ fun CommonListScreen(
         showFullVideoCardContent = homeSettings.showFullVideoCardContent,
         primaryGridState = primaryGridState,
         historyViewModel = historyViewModel,
+        historyDissolveEnabled = historyDissolveEnabled,
         isHistoryManagementBusy = isHistoryManagementBusy,
         historyPagerState = historyPagerState,
         historyFilters = historyFilters,
@@ -2815,11 +2858,30 @@ private fun BoxScope.CommonListBottomOverlays(
     pinchPillVisible: Boolean,
     pinchListColumns: Int,
 ) {
-    if (isBatchActionMode && !isFavoriteCategorySelectionMode) {
-        AppFloatingToolbar(
-            modifier = Modifier.align(Alignment.BottomCenter)
-                .padding(start = 12.dp, end = 12.dp, bottom = bottomOverlayPadding + 12.dp),
-        ) {
+    val reduceMotion = LocalSystemReduceMotion.current
+    AnimatedVisibility(
+        visible = isBatchActionMode && !isFavoriteCategorySelectionMode,
+        enter = if (reduceMotion) {
+            fadeIn(animationSpec = androidx.compose.animation.core.snap())
+        } else {
+            androidx.compose.animation.slideInVertically(
+                animationSpec = AppMotionTokens.spatialStandardSpec(),
+                initialOffsetY = { it / 2 },
+            ) + fadeIn(animationSpec = AppMotionTokens.standardSpec())
+        },
+        exit = if (reduceMotion) {
+            fadeOut(animationSpec = androidx.compose.animation.core.snap())
+        } else {
+            androidx.compose.animation.slideOutVertically(
+                animationSpec = AppMotionTokens.emphasizedSpec(),
+                targetOffsetY = { it / 2 },
+            ) + fadeOut(animationSpec = AppMotionTokens.standardSpec())
+        },
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(start = 12.dp, end = 12.dp, bottom = bottomOverlayPadding + 12.dp),
+    ) {
+        AppFloatingToolbar {
             batchActions()
         }
     }
@@ -3201,13 +3263,14 @@ private fun CommonListBatchActionButtons(
         ) {
             AppText(stringResource(R.string.pm_lst_move_btn))
         }
+        val favoriteDeleteEnabled = selectedFavoriteResourceIds.isNotEmpty() && !isFavoriteManaging
         AppTextButton(
-            enabled = selectedFavoriteResourceIds.isNotEmpty() && !isFavoriteManaging,
+            enabled = favoriteDeleteEnabled,
             onClick = onShowFavoriteBatchDeleteConfirm,
         ) {
             AppText(
                 stringResource(R.string.common_delete),
-                color = AppContentColors.error(),
+                color = if (favoriteDeleteEnabled) AppContentColors.error() else AppContentColors.error().copy(alpha = 0.38f),
             )
         }
     }
@@ -3224,13 +3287,14 @@ private fun CommonListBatchActionButtons(
         ) {
             AppText(stringResource(if (allSelected) R.string.sm_dl_unselect_all else R.string.sm_dl_select_all))
         }
+        val removeEnabled = selectedHistoryKeys.isNotEmpty()
         AppTextButton(
-            enabled = selectedHistoryKeys.isNotEmpty(),
+            enabled = removeEnabled,
             onClick = onShowHistoryBatchDeleteConfirm,
         ) {
             AppText(
                 stringResource(R.string.pm_lst_remove_btn),
-                color = AppContentColors.error(),
+                color = if (removeEnabled) AppContentColors.error() else AppContentColors.error().copy(alpha = 0.38f),
             )
         }
     }
@@ -3285,6 +3349,7 @@ private fun CommonListManagementDialogsHost(
     showFullVideoCardContent: Boolean,
     primaryGridState: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState,
     historyViewModel: HistoryViewModel?,
+    historyDissolveEnabled: Boolean,
     isHistoryManagementBusy: Boolean,
     historyPagerState: androidx.compose.foundation.pager.PagerState,
     historyFilters: List<HistoryContentFilter>,
@@ -3373,27 +3438,21 @@ private fun CommonListManagementDialogsHost(
             onDismiss = onDismissHistoryBatchDeleteConfirm,
             onConfirm = {
                 val targetKeys = selectedHistoryKeys
-                val pageIndex = historyPagerState.currentPage
-                val pageItems = filterHistoryItemsByContent(
+                val visibleKeys = resolveVisibleHistoryRenderKeys(
+                    historyViewModel = historyViewModel,
                     items = state.items,
-                    filter = historyFilters.getOrElse(pageIndex) { HistoryContentFilter.ALL },
-                    resolveHistoryItem = { video ->
-                        historyViewModel.getHistoryItem(historyViewModel.resolveHistoryLookupKey(video))
-                    },
+                    pageIndex = historyPagerState.currentPage,
+                    historyFilters = historyFilters,
+                    searchQuery = searchQuery,
+                    gridState = historyPagerGridStates[historyPagerState.currentPage],
+                    personalListColumns = personalListColumns,
+                    showFullVideoCardContent = showFullVideoCardContent,
                 )
-                val filteredItems = filterCommonListVideosByQuery(pageItems, searchQuery)
-                val historyRenderKeys = resolveCommonListRenderKeys(filteredItems.map(historyViewModel::resolveHistoryRenderKey))
-                val visibleItemKeys = historyPagerGridStates[pageIndex]?.layoutInfo
-                    ?.visibleItemsInfo.orEmpty().map { it.key.toString() }.toSet()
-                val visibleIndices = if (personalListColumns > 1 && !showFullVideoCardContent) {
-                    resolveCommonListAlignedRows(filteredItems, historyRenderKeys, personalListColumns)
-                        .filter { it.key in visibleItemKeys }
-                        .flatMap { it.indices.toList() }
-                } else {
-                    historyRenderKeys.indices.filter { historyRenderKeys[it] in visibleItemKeys }
-                }
-                val visibleKeys = visibleIndices.map { historyViewModel.resolveHistoryRenderKey(filteredItems[it]) }.toSet()
-                historyViewModel.startVideosDissolve(targetKeys, visibleKeys)
+                historyViewModel.startVideosDissolve(
+                    renderKeys = targetKeys,
+                    visibleKeys = visibleKeys,
+                    dissolveEnabled = historyDissolveEnabled,
+                )
                 onClearHistoryBatchSelection()
                 onDismissHistoryBatchDeleteConfirm()
             },
@@ -3557,7 +3616,20 @@ private fun CommonListManagementDialogsHost(
             confirmEnabled = viewedCount > 0 && !isHistoryManagementBusy,
             onDismiss = onDismissHistoryDeleteViewedConfirm,
             onConfirm = {
-                historyViewModel.deleteViewedHistory()
+                val visibleKeys = resolveVisibleHistoryRenderKeys(
+                    historyViewModel = historyViewModel,
+                    items = state.items,
+                    pageIndex = historyPagerState.currentPage,
+                    historyFilters = historyFilters,
+                    searchQuery = searchQuery,
+                    gridState = historyPagerGridStates[historyPagerState.currentPage],
+                    personalListColumns = personalListColumns,
+                    showFullVideoCardContent = showFullVideoCardContent,
+                )
+                historyViewModel.deleteViewedHistory(
+                    visibleKeys = visibleKeys,
+                    dissolveEnabled = historyDissolveEnabled,
+                )
                 onDismissHistoryDeleteViewedConfirm()
             },
         )
@@ -3590,7 +3662,10 @@ private fun CommonListManagementDialogsHost(
             confirmLabel = stringResource(R.string.common_delete),
             onDismiss = onClearPendingHistorySingleDeleteKey,
             onConfirm = {
-                historyViewModel.startVideoDissolve(pendingHistorySingleDeleteKey)
+                historyViewModel.startVideoDissolve(
+                    renderKey = pendingHistorySingleDeleteKey,
+                    dissolveEnabled = historyDissolveEnabled,
+                )
                 onClearPendingHistorySingleDeleteKey()
             },
         )
@@ -3665,6 +3740,37 @@ private fun CommonListManagementDialogsHost(
     }
 }
 
+private fun resolveVisibleHistoryRenderKeys(
+    historyViewModel: HistoryViewModel,
+    items: List<VideoItem>,
+    pageIndex: Int,
+    historyFilters: List<HistoryContentFilter>,
+    searchQuery: String,
+    gridState: androidx.compose.foundation.lazy.staggeredgrid.LazyStaggeredGridState?,
+    personalListColumns: Int,
+    showFullVideoCardContent: Boolean,
+): Set<String> {
+    val pageItems = filterHistoryItemsByContent(
+        items = items,
+        filter = historyFilters.getOrElse(pageIndex) { HistoryContentFilter.ALL },
+        resolveHistoryItem = { video ->
+            historyViewModel.getHistoryItem(historyViewModel.resolveHistoryLookupKey(video))
+        },
+    )
+    val filteredItems = filterCommonListVideosByQuery(pageItems, searchQuery)
+    val historyRenderKeys = resolveCommonListRenderKeys(filteredItems.map(historyViewModel::resolveHistoryRenderKey))
+    val visibleItemKeys = gridState?.layoutInfo
+        ?.visibleItemsInfo.orEmpty().map { it.key.toString() }.toSet()
+    val visibleIndices = if (personalListColumns > 1 && !showFullVideoCardContent) {
+        resolveCommonListAlignedRows(filteredItems, historyRenderKeys, personalListColumns)
+            .filter { it.key in visibleItemKeys }
+            .flatMap { it.indices.toList() }
+    } else {
+        historyRenderKeys.indices.filter { historyRenderKeys[it] in visibleItemKeys }
+    }
+    return visibleIndices.map { historyViewModel.resolveHistoryRenderKey(filteredItems[it]) }.toSet()
+}
+
 @Composable
 private fun CommonListConfirmationDialog(
     title: String,
@@ -3729,6 +3835,7 @@ internal fun CommonListContent(
     onLoadMore: () -> Unit,
     onUnfavorite: ((com.android.purebilibili.data.model.response.VideoItem) -> Unit)?,
     historyDeleteSession: HistoryDeleteSession? = null,
+    historyDissolvePreset: DissolveAnimationPreset = DissolveAnimationPreset.TELEGRAM_FAST,
     historyBatchMode: Boolean = false,
     historySelectedKeys: Set<String> = emptySet(),
     resolveHistoryItemKey: (com.android.purebilibili.data.model.response.VideoItem) -> String = { video ->
@@ -4293,15 +4400,18 @@ internal fun CommonListContent(
                         }
 
                         if (supportsHistoryDissolve) {
+                            val collapseCard = shouldCollapseHistoryDeleteCard(historyDeleteAnimationMode)
                             MaybeDissolvableVideoCard(
                                 isDissolving = isDissolving,
                                 onDissolveComplete = { onHistoryDissolveComplete(historyKey) },
                                 cardId = historyKey,
-                                preset = DissolveAnimationPreset.TELEGRAM_FAST,
-                                collapseAfterDissolve = shouldCollapseHistoryDeleteCard(historyDeleteAnimationMode),
+                                preset = historyDissolvePreset,
+                                collapseAfterDissolve = collapseCard,
+                                reflowDuringFinalTail = collapseCard,
                                 publishGlobalDissolveState = shouldJiggleHistoryDeleteCards(historyDeleteAnimationMode),
                                 keepInvisibleAfterDissolve = shouldKeepPlaceholderHidden ||
                                     historyDeleteAnimationMode == HistoryDeleteAnimationMode.BATCH_DISSOLVE,
+                                preserveContentLayerWhenIdle = cardTransitionEnabled,
                                 modifier = Modifier
                                     // Completed cards keep their layout slot until the whole batch finishes.
                                     .alpha(if (shouldKeepPlaceholderHidden) 0f else 1f)
@@ -5402,24 +5512,36 @@ private fun CommonListHistoryFilters(
     visibleHeaderBackdrop: Backdrop?,
     historyPagerState: PagerState,
 ) {
-    if (isHistoryPaused) {
-        // PiliPlus：暂停提示为 secondaryContainer 细条
-        AppSurface(
-            onClick = onToggleHistoryPause,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AppSpacingTokens.Medium),
-            shape = AppShapes.container(ContainerLevel.Pill),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-        ) {
-            AppText(
-                text = stringResource(R.string.pm_lst_history_paused_banner),
-                modifier = Modifier.padding(AppSpacingTokens.Medium),
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                style = MaterialTheme.typography.bodyMedium,
-            )
+    val reduceMotion = LocalSystemReduceMotion.current
+    val filterRowAlpha = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (isHistoryBatchMode) 0.5f else 1f,
+        animationSpec = if (reduceMotion) androidx.compose.animation.core.snap() else AppMotionTokens.standardSpec(),
+        label = "historyFilterBatchAlpha",
+    )
+    AnimatedVisibility(
+        visible = isHistoryPaused,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        Column {
+            // PiliPlus：暂停提示为 secondaryContainer 细条
+            AppSurface(
+                onClick = onToggleHistoryPause,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = AppSpacingTokens.Medium),
+                shape = AppShapes.container(ContainerLevel.Pill),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+                AppText(
+                    text = stringResource(R.string.pm_lst_history_paused_banner),
+                    modifier = Modifier.padding(AppSpacingTokens.Medium),
+                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            Spacer(modifier = Modifier.height(AppSpacingTokens.Small))
         }
-        Spacer(modifier = Modifier.height(AppSpacingTokens.Small))
     }
     val historyFilterOptions = HistoryContentFilter.entries.map { filter ->
         AppSegmentOption(value = filter, label = stringResource(filter.labelRes))
@@ -5432,6 +5554,7 @@ private fun CommonListHistoryFilters(
         AppThemeAdaptiveTabRow(
             // Glass indicator fills the measured slot; native geometry keeps its defaults.
             liquidGlassAdaptIndicatorToLabel = !com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled,
+            liquidGlassAllowHorizontalOverflow = false,
             role = com.android.purebilibili.core.ui.components.AppTabRowRole.FILTER,
             options = historyFilterOptions,
             selectedValue = historyFilters.getOrElse(historyPagerState.tabSelectedPage) { historyContentFilter },
@@ -5448,6 +5571,7 @@ private fun CommonListHistoryFilters(
             tapPressRefractionEnabled = true,
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer { alpha = filterRowAlpha.value }
                 .padding(
                     horizontal = historyFilterChrome.horizontalPaddingDp.dp,
                 )

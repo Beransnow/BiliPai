@@ -10,14 +10,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.android.purebilibili.core.ui.components.AppText
 
 /** 全屏控制栏的时间、电量只观察系统广播，不参与播放器状态与流切换。 */
 @Composable
@@ -46,8 +47,30 @@ internal fun LivePlayerStatus(modifier: Modifier = Modifier) {
         update(ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED))
         onDispose { context.unregisterReceiver(receiver) }
     }
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(battery?.let { "$it%" } ?: "—%", color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.widthIn(min = 30.dp))
-        Text(time, color = Color.White, style = MaterialTheme.typography.labelMedium, modifier = Modifier.widthIn(min = 35.dp))
+    val statusColor = Color.White.copy(alpha = 0.85f)
+    val statusStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AppText(
+            text = battery?.let { "$it%" } ?: "—%",
+            color = statusColor,
+            style = statusStyle,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.widthIn(min = 30.dp),
+        )
+        AppText(
+            text = time,
+            color = statusColor,
+            style = statusStyle,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.widthIn(min = 36.dp),
+        )
     }
 }

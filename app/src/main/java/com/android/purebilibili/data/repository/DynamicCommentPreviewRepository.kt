@@ -1,5 +1,6 @@
 package com.android.purebilibili.data.repository
 
+import com.android.purebilibili.core.network.NetworkModule
 import com.android.purebilibili.core.network.grpc.AppDynamicCommentPreview
 import com.android.purebilibili.core.network.grpc.DynamicCommentPreviewApi
 import com.android.purebilibili.core.util.Logger
@@ -11,7 +12,14 @@ import com.android.purebilibili.data.model.response.DynamicItem
 import com.android.purebilibili.data.model.response.DynamicModules
 import com.android.purebilibili.data.model.response.SpaceDynamicItem
 import com.android.purebilibili.feature.dynamic.components.resolveDynamicCommentPreviewTarget
+import com.android.purebilibili.feature.dynamic.components.resolveDynamicInteractionCommentFace
+import com.android.purebilibili.feature.dynamic.components.resolveDynamicInteractionCommentMid
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -19,8 +27,46 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 object DynamicCommentPreviewRepository {
+    private const val MAX_FACE_CACHE_SIZE = 256
+    private val faceCache = ConcurrentHashMap<Long, String>()
+    private val inFlightFaces = ConcurrentHashMap<Long, Deferred<String>>()
+    private val faceFetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val faceFetchGate = Semaphore(4)
+
     suspend fun enrich(items: List<DynamicItem>): List<DynamicItem> =
-        enrichDynamicCommentPreviews(items, DynamicCommentPreviewApi::loadSpace)
+        enrichDynamicCommentPreviews(
+            items = items,
+            loadSpace = DynamicCommentPreviewApi::loadSpace,
+            resolveUserFace = ::resolveCommentAuthorFace,
+        )
+
+    private suspend fun resolveCommentAuthorFace(mid: Long): String {
+        if (mid <= 0L) return ""
+        faceCache[mid]?.let { return it }
+        val deferred = inFlightFaces.computeIfAbsent(mid) {
+            faceFetchScope.async {
+                try {
+                    val face = faceFetchGate.withPermit {
+                        NetworkModule.api.getUserCard(mid = mid, photo = false).data?.card?.face.orEmpty()
+                    }
+                    if (face.isNotBlank()) {
+                        if (faceCache.size >= MAX_FACE_CACHE_SIZE) {
+                            faceCache.keys.firstOrNull()?.let(faceCache::remove)
+                        }
+                        faceCache[mid] = face
+                    }
+                    face
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    ""
+                } finally {
+                    inFlightFaces.remove(mid)
+                }
+            }
+        }
+        return deferred.await()
+    }
 
     suspend fun enrichSpace(items: List<SpaceDynamicItem>, hostMid: Long): List<SpaceDynamicItem> {
         if (items.none(::spaceNeedsCommentPreview)) return items
@@ -34,6 +80,7 @@ object DynamicCommentPreviewRepository {
 internal suspend fun enrichDynamicCommentPreviews(
     items: List<DynamicItem>,
     loadSpace: suspend (Long, String) -> Map<String, AppDynamicCommentPreview>,
+    resolveUserFace: (suspend (Long) -> String)? = null,
 ): List<DynamicItem> = coroutineScope {
     val byAuthor = linkedMapOf<Long, MutableMap<String, Long>>()
     fun collect(item: DynamicItem) {
@@ -75,7 +122,47 @@ internal suspend fun enrichDynamicCommentPreviews(
     }.awaitAll()
     val previews = mutableMapOf<String, AppDynamicCommentPreview>()
     pages.forEach(previews::putAll)
-    items.mapChangedIndexed { _, item -> mergeCommentPreview(item, previews) }
+    val merged = items.mapChangedIndexed { _, item -> mergeCommentPreview(item, previews) }
+    if (resolveUserFace == null) return@coroutineScope merged
+    val missingFaceMids = LinkedHashSet<Long>()
+    fun collectMissingFaces(item: DynamicItem) {
+        val author = item.modules.module_author
+        for (interaction in item.modules.module_interaction?.items.orEmpty()) {
+            if (interaction.type != 1) continue
+            if (resolveDynamicInteractionCommentFace(interaction, author).isNotBlank()) continue
+            val mid = resolveDynamicInteractionCommentMid(interaction)
+            if (mid > 0L) missingFaceMids += mid
+        }
+        item.orig?.let(::collectMissingFaces)
+    }
+    merged.forEach(::collectMissingFaces)
+    if (missingFaceMids.isEmpty()) return@coroutineScope merged
+    val resolvedFaces = missingFaceMids.map { mid ->
+        async { mid to resolveUserFace(mid) }
+    }.awaitAll().toMap()
+    merged.mapChangedIndexed { _, item -> applyResolvedCommentFaces(item, resolvedFaces) }
+}
+
+private fun applyResolvedCommentFaces(
+    item: DynamicItem,
+    facesByMid: Map<Long, String>,
+): DynamicItem {
+    val original = item.orig?.let { applyResolvedCommentFaces(it, facesByMid) }
+    val existing = item.modules.module_interaction ?: return if (original === item.orig) item else item.copy(orig = original)
+    val author = item.modules.module_author
+    val updatedItems = existing.items.mapChangedIndexed { _, interaction ->
+        if (interaction.type != 1) return@mapChangedIndexed interaction
+        val existingFace = resolveDynamicInteractionCommentFace(interaction, author)
+        val face = existingFace.ifBlank {
+            facesByMid[resolveDynamicInteractionCommentMid(interaction)].orEmpty()
+        }
+        if (face.isBlank() || face == interaction.face) interaction else interaction.copy(face = face)
+    }
+    if (updatedItems === existing.items && original === item.orig) return item
+    return item.copy(
+        orig = original,
+        modules = item.modules.copy(module_interaction = DynamicInteractionModule(updatedItems)),
+    )
 }
 
 /** Also used when restoring old snapshots: unlocated Web previews are not rendered as located ones. */

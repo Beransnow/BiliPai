@@ -6,12 +6,18 @@ import com.android.purebilibili.core.ui.components.wallpaperMediaCardSurface
 import com.android.purebilibili.core.ui.AppContentColors
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import com.android.purebilibili.core.ui.motion.AppMotionTokens
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import com.android.purebilibili.core.ui.components.appCombinedClickable
@@ -93,14 +99,42 @@ internal fun PersonalMediaCardFrame(
     val minimumHeight = resolvePersonalMediaCardMinHeightDp(fontScale, resolvedCoverAspectRatio).dp
     val cardShape = AppShapes.container(ContainerLevel.Card)
     val cardSurface = wallpaperMediaCardSurface(AppSurfaceTokens.cardContainer(), cardShape)
+    val reduceMotion = LocalSystemReduceMotion.current
+    val accentColor = AppContentColors.accent()
+    val selectionScale = animateFloatAsState(
+        targetValue = if (selected && !reduceMotion) 0.975f else 1f,
+        animationSpec = if (reduceMotion) snap() else AppMotionTokens.spatialStandardSpec(),
+        label = "personalCardSelectionScale",
+    )
+    val selectionBorderColor = animateColorAsState(
+        targetValue = if (selected) accentColor.copy(alpha = 0.85f) else Color.Transparent,
+        animationSpec = if (reduceMotion) snap() else AppMotionTokens.standardSpec(),
+        label = "personalCardSelectionBorder",
+    )
 
     AppSurface(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = minimumHeight)
+            .graphicsLayer {
+                val s = selectionScale.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(cardShape)
             .then(nativeSnapshotModifier)
             .then(cardSurface.modifier)
+            .drawWithContent {
+                drawContent()
+                val borderColor = selectionBorderColor.value
+                if (borderColor.alpha > 0f) {
+                    drawOutline(
+                        outline = cardShape.createOutline(size, layoutDirection, this),
+                        color = borderColor,
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
+                }
+            }
             .appCombinedClickable(
                 enabled = enabled,
                 onClick = appActionWithFeedback(onClick),
@@ -254,31 +288,31 @@ internal fun PersonalCardSelectMask(
     val reduceMotion = LocalSystemReduceMotion.current
     AnimatedVisibility(
         visible = selected,
-        enter = fadeIn(animationSpec = tween(160)),
-        exit = fadeOut(animationSpec = tween(120)),
+        enter = fadeIn(animationSpec = if (reduceMotion) snap() else AppMotionTokens.standardSpec()),
+        exit = fadeOut(animationSpec = if (reduceMotion) snap() else AppMotionTokens.standardSpec()),
         modifier = modifier,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.6f)),
+                .background(Color.Black.copy(alpha = 0.56f)),
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
                     .animateEnterExit(
                         enter = scaleIn(
-                            initialScale = if (reduceMotion) 1f else 0.7f,
-                            animationSpec = spring(dampingRatio = 0.7f, stiffness = 380f),
+                            initialScale = if (reduceMotion) 1f else 0.72f,
+                            animationSpec = if (reduceMotion) snap() else AppMotionTokens.spatialStandardSpec(),
                         ),
                         exit = scaleOut(
                             targetScale = if (reduceMotion) 1f else 0.85f,
-                            animationSpec = tween(120),
+                            animationSpec = if (reduceMotion) snap() else AppMotionTokens.standardSpec(),
                         ),
                     )
                     .size(34.dp)
                     .background(
-                        MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                        AppContentColors.accent(),
                         CircleShape,
                     ),
                 contentAlignment = Alignment.Center,
@@ -286,7 +320,7 @@ internal fun PersonalCardSelectMask(
                 AppIcon(
                     Icons.Rounded.Check,
                     contentDescription = stringResource(R.string.w14_selected),
-                    tint = AppContentColors.accent(),
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(20.dp),
                 )
             }

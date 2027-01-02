@@ -435,19 +435,37 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
         loadData(showLoading = true)
     }
 
-    fun startVideoDissolve(renderKey: String) {
-        startDeleteSession(setOf(renderKey))
+    fun startVideoDissolve(
+        renderKey: String,
+        dissolveEnabled: Boolean = true,
+    ) {
+        startDeleteSession(
+            renderKeys = setOf(renderKey),
+            dissolveEnabled = dissolveEnabled,
+        )
     }
 
-    fun startVideosDissolve(renderKeys: Set<String>, visibleKeys: Set<String>) {
-        startDeleteSession(renderKeys, visibleKeys)
+    fun startVideosDissolve(
+        renderKeys: Set<String>,
+        visibleKeys: Set<String>,
+        dissolveEnabled: Boolean = true,
+    ) {
+        startDeleteSession(
+            renderKeys = renderKeys,
+            visibleKeys = visibleKeys,
+            dissolveEnabled = dissolveEnabled,
+        )
     }
 
-    private fun startDeleteSession(renderKeys: Set<String>, visibleKeys: Set<String> = renderKeys) {
+    private fun startDeleteSession(
+        renderKeys: Set<String>,
+        visibleKeys: Set<String> = renderKeys,
+        dissolveEnabled: Boolean = true,
+    ) {
         if (_deleteSession.value != null) return
         val session = createHistoryDeleteSession(
             targetKeys = renderKeys,
-            dissolveAnimationSafe = isThanosEffectSupported(getApplication<Application>()),
+            dissolveAnimationSafe = dissolveEnabled && isThanosEffectSupported(getApplication<Application>()),
             visibleKeys = visibleKeys,
         ) ?: return
         if (session.animationMode == HistoryDeleteAnimationMode.DIRECT_DELETE ||
@@ -700,7 +718,10 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
     fun countLoadedViewedHistory(): Int =
         _historyItemsByRenderKey.values.count { item -> item.progress == -1 }
 
-    fun deleteViewedHistory() {
+    fun deleteViewedHistory(
+        visibleKeys: Set<String>? = null,
+        dissolveEnabled: Boolean = false,
+    ) {
         val viewedKeys = _historyItemsByRenderKey
             .filterValues { item -> item.progress == -1 }
             .keys
@@ -712,7 +733,15 @@ class HistoryViewModel(application: Application) : BaseListViewModel(application
             )
             return
         }
-        deleteHistoryItems(viewedKeys)
+        if (dissolveEnabled && visibleKeys != null) {
+            startDeleteSession(
+                renderKeys = viewedKeys,
+                visibleKeys = visibleKeys,
+                dissolveEnabled = true,
+            )
+        } else {
+            deleteHistoryItems(viewedKeys)
+        }
     }
 
     fun addToWatchLater(item: com.android.purebilibili.data.model.response.HistoryItem) {

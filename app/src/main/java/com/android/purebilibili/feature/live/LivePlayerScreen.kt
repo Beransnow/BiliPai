@@ -40,6 +40,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
@@ -322,11 +323,23 @@ private fun LiveRoomScreen(
     var shutdownAtMillis by rememberSaveable(roomId, siteId) { mutableStateOf<Long?>(null) }
     var shutdownMinutes by rememberSaveable(roomId, siteId) { mutableStateOf<Int?>(null) }
     var shutdownExitsApp by rememberSaveable(roomId, siteId) { mutableStateOf(false) }
-    val showLivePipButton = remember(activity) {
+    val supportsLiveInAppMini = siteId == "bilibili" && bilibiliRoomId > 0L
+    val livePipEntryAction = com.android.purebilibili.feature.video.ui.components.rememberPlayerPipEntryAction(
+        supportsInAppMini = supportsLiveInAppMini,
+    )
+    val systemLivePipSupported = remember(activity) {
         shouldShowLivePipButton(android.os.Build.VERSION.SDK_INT) &&
             activity?.packageManager?.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE) == true
     }
+    val showLivePipButton =
+        livePipEntryAction == com.android.purebilibili.feature.video.ui.components.PlayerPipEntryAction.InAppMini ||
+            systemLivePipSupported
     var isInSystemPip by remember(activity) { mutableStateOf(activity?.isInPictureInPictureMode == true) }
+    var showPipPermissionDialog by rememberSaveable { mutableStateOf(false) }
+    com.android.purebilibili.feature.video.player.SystemPipPermissionDialog(
+        visible = showPipPermissionDialog,
+        onDismiss = { showPipPermissionDialog = false },
+    )
     DisposableEffect(activity) {
         val host = activity as? androidx.activity.ComponentActivity
         val listener = androidx.core.util.Consumer<androidx.core.app.PictureInPictureModeChangedInfo> { info ->
@@ -543,30 +556,6 @@ private fun LiveRoomScreen(
         }
     }
 
-    fun enterLivePip() {
-        if (!showLivePipButton || !canEnterLivePip || pipPresentation) return
-        val hostActivity = activity ?: return
-        try {
-            isPipRequested = true
-            miniPlayerManager.updatePlaybackRoutePipRequest(true)
-            val sourceRatio = if (playback.videoSize.width > 0 && playback.videoSize.height > 0) {
-                playback.videoSize.width * playback.videoSize.pixelWidthHeightRatio / playback.videoSize.height
-            } else if (isPortraitLive) 9f / 16f else 16f / 9f
-            val pipRatio = sourceRatio.coerceIn(1f / 2.39f, 2.39f)
-            val paramsBuilder = android.app.PictureInPictureParams.Builder()
-                .setAspectRatio(android.util.Rational((pipRatio * 10_000).roundToInt(), 10_000))
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                paramsBuilder.setSeamlessResizeEnabled(true)
-            }
-            if (hostActivity.enterPictureInPictureMode(paramsBuilder.build())) return
-        } catch (e: RuntimeException) {
-            Logger.w(TAG, "进入画中画失败", e)
-        }
-        isPipRequested = false
-        miniPlayerManager.updatePlaybackRoutePipRequest(false)
-        showLiveFeedback(context.getString(R.string.sm_live_pip_failed))
-    }
-
     val likeBulletinController by rememberUpdatedState(
         LocalAppBulletinController.current.takeUnless { pipPresentation },
     )
@@ -733,6 +722,48 @@ private fun LiveRoomScreen(
 
     val liveCover = roomInfo.cover.ifBlank { roomInfo.background }
     val liveTitle = liveRoomTitle
+
+    fun enterLivePip() {
+        if (!showLivePipButton || !canEnterLivePip || pipPresentation) return
+        panels.dismissForPip()
+        if (livePipEntryAction == com.android.purebilibili.feature.video.ui.components.PlayerPipEntryAction.InAppMini &&
+            supportsLiveInAppMini
+        ) {
+            miniPlayerManager.setLiveInfo(
+                roomId = bilibiliRoomId,
+                title = liveTitle,
+                cover = liveCover,
+                uname = uname,
+                externalPlayer = exoPlayer,
+            )
+            miniPlayerManager.enterMiniMode(forced = true)
+            onBack()
+            return
+        }
+        val result = com.android.purebilibili.feature.video.player.requestSystemPictureInPicture(
+            activity = activity,
+            context = context,
+            miniPlayerManager = miniPlayerManager,
+            player = exoPlayer,
+            videoWidth = playback.videoSize.width,
+            videoHeight = playback.videoSize.height,
+            pixelWidthHeightRatio = playback.videoSize.pixelWidthHeightRatio,
+            fallbackPortrait = isPortraitLive,
+            isLiveMode = true,
+            title = liveTitle,
+            subtitle = uname,
+            onBeforeEnter = { isPipRequested = true },
+        )
+        if (result != com.android.purebilibili.feature.video.player.SystemPipEntryResult.ENTERED) {
+            isPipRequested = false
+            com.android.purebilibili.feature.video.player.handleSystemPipEntryFailure(
+                result = result,
+                context = context,
+                onShowPermissionDialog = { showPipPermissionDialog = true },
+                onShowFeedback = showLiveFeedback,
+            )
+        }
+    }
     LiveRoomAudioTimerAndNearbyEffects(
         context = context,
         activity = activity,
@@ -895,8 +926,11 @@ private fun LiveRoomScreen(
                 },
             )
 
-            if (!pipPresentation) LiveRoomPlayerControls(
-                controls = controls,
+            if (!pipPresentation) androidx.compose.runtime.CompositionLocalProvider(
+                com.android.purebilibili.feature.video.ui.components.LocalPlayerPipEntryAction provides livePipEntryAction,
+            ) {
+                LiveRoomPlayerControls(
+                    controls = controls,
                 panels = panels,
                 viewModel = viewModel,
                 exoPlayer = exoPlayer,
@@ -937,6 +971,7 @@ private fun LiveRoomScreen(
                 enterLivePip = ::enterLivePip,
                 captureLiveScreenshot = ::captureLiveScreenshot,
             )
+            }
 
             if (showFullscreenSuperChat && isLandscape && controls.danmakuInteractive) {
                 BoxWithConstraints(Modifier.matchParentSize().safeDrawingPadding()) {
@@ -983,6 +1018,7 @@ private fun LiveRoomScreen(
             onOpenSend = { openDanmakuInput() },
             selectedPage = chatState.selectedTab,
             showPageIndicator = preferences.superChatEnabled && preferences.panelEnabled,
+            onSelectPage = { chatState.selectedTab = it },
             canLike = canInteractWithRoom,
             onLikeUnavailable = {
                 likeBulletinController.showOrToast(context, context.getString(R.string.sm_live_not_logged_in))
@@ -1768,8 +1804,6 @@ private fun LivePortraitOverlayAppBar(
         inSplitSidebar = inSplitSidebar,
     )
     val rankShownInQuickRow = showQuickChipsRow && showRankShortcuts
-    val showAudienceAvatars = audienceAvatarLimit > 0 && topRankViewers.isNotEmpty()
-    val moveMetaBelowHeader = showQuickChipsRow && (watchedText.isNotBlank() || durationText.isNotBlank())
     val outerModifier = modifier
         .fillMaxWidth()
         .statusBarsPadding()
@@ -1782,10 +1816,10 @@ private fun LivePortraitOverlayAppBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(if (moveMetaBelowHeader) 50.dp else 56.dp)
-            .padding(horizontal = if (inSplitSidebar) 8.dp else 6.dp),
+            .height(if (inSplitSidebar) 52.dp else 54.dp)
+            .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (inSplitSidebar) 6.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (!inSplitSidebar) {
             LiveRoomHeaderGlassButton(glass = glass) {
@@ -1803,18 +1837,24 @@ private fun LivePortraitOverlayAppBar(
         }
 
         Row(
-            modifier = Modifier.weight(1f).padding(horizontal = 2.dp)
+            modifier = Modifier.weight(1f)
                 .clickable(enabled = anchorInfo.uid > 0L) { onUserClick(anchorInfo.uid) }.heightIn(min = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             PageAwareAsyncImage(
                 model = anchorInfo.face,
                 contentDescription = stringResource(R.string.sm_live_streamer_avatar),
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.size(if (inSplitSidebar) 32.dp else 34.dp).clip(CircleShape),
+                modifier = Modifier
+                    .size(if (inSplitSidebar) 32.dp else 36.dp)
+                    .clip(CircleShape)
+                    .border(0.5.dp, Color.White.copy(alpha = 0.18f), CircleShape),
             )
-            Column(Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1824,27 +1864,30 @@ private fun LivePortraitOverlayAppBar(
                         anchorInfo.uname.ifBlank { roomTitle },
                         modifier = Modifier.weight(1f, fill = false),
                         color = LiveStatusPalette.MediaContent,
-                        style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    if (!showAudienceAvatars && !rankShownInQuickRow && onlineRankText.isNotBlank()) {
+                    if (!rankShownInQuickRow && onlineRankText.isNotBlank()) {
                         com.android.purebilibili.core.ui.components.AppAnimatedCounterText(
                             text = onlineRankText,
                             modifier = Modifier.clickable {
                                 onOpenRank(com.android.purebilibili.data.repository.LiveContributionRankType.ONLINE)
                             },
-                            color = LiveStatusPalette.MediaContent,
+                            color = LiveStatusPalette.MediaContent.copy(alpha = 0.85f),
                             style = MaterialTheme.typography.labelSmall,
                             identity = anchorInfo.uid,
                             tabularFigures = true,
                         )
                     }
                 }
-                if (!moveMetaBelowHeader) {
-                    val subtitleColor = LiveStatusPalette.MediaContent.copy(alpha = 0.75f)
+                if (watchedText.isNotBlank() || durationText.isNotBlank()) {
+                    val subtitleColor = LiveStatusPalette.MediaContent.copy(alpha = 0.72f)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         if (watchedText.isNotBlank()) {
                             com.android.purebilibili.core.ui.components.AppAnimatedCounterText(
@@ -1853,6 +1896,13 @@ private fun LivePortraitOverlayAppBar(
                                 style = MaterialTheme.typography.labelSmall,
                                 identity = anchorInfo.uid,
                                 tabularFigures = true,
+                            )
+                        }
+                        if (watchedText.isNotBlank() && durationText.isNotBlank()) {
+                            AppText(
+                                text = "·",
+                                color = subtitleColor.copy(alpha = 0.6f),
+                                style = MaterialTheme.typography.labelSmall,
                             )
                         }
                         if (durationText.isNotBlank()) {
@@ -1875,14 +1925,6 @@ private fun LivePortraitOverlayAppBar(
                 isFollowing = isFollowing,
                 onClick = onToggleFollow,
                 compact = glass || inSplitSidebar || configuration.screenWidthDp < 420,
-            )
-        }
-        if (showAudienceAvatars) {
-            LiveHeaderAudiencePill(
-                viewers = topRankViewers,
-                avatarLimit = audienceAvatarLimit,
-                onlineBadgeText = onlineCountBadge,
-                onClick = { onOpenRank(com.android.purebilibili.data.repository.LiveContributionRankType.ONLINE) },
             )
         }
         LiveRoomHeaderGlassButton(
@@ -1946,42 +1988,14 @@ private fun LivePortraitOverlayAppBar(
             }
         }
     }
-    if (showQuickChipsRow && (showRankShortcuts || onOpenMoreRooms != null || !redPocketText.isNullOrBlank() || moveMetaBelowHeader)) {
+    if (showQuickChipsRow && (showRankShortcuts || onOpenMoreRooms != null || !redPocketText.isNullOrBlank())) {
         LiveQuickChipsRow(
             showRankShortcuts = showRankShortcuts,
             showMoreRooms = onOpenMoreRooms != null,
             redPocketText = redPocketText,
-            onlineCountBadge = if (!showAudienceAvatars) onlineCountBadge else "",
-            metaContent = if (moveMetaBelowHeader) ({
-                val subtitleColor = LiveStatusPalette.MediaContent.copy(alpha = 0.75f)
-                if (watchedText.isNotBlank()) {
-                    com.android.purebilibili.core.ui.components.AppAnimatedCounterText(
-                        text = watchedText,
-                        color = subtitleColor,
-                        style = MaterialTheme.typography.labelSmall,
-                        identity = anchorInfo.uid,
-                        tabularFigures = true,
-                    )
-                }
-                if (watchedText.isNotBlank() && durationText.isNotBlank()) {
-                    AppText(
-                        text = "·",
-                        color = subtitleColor.copy(alpha = 0.6f),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-                if (durationText.isNotBlank()) {
-                    AppText(
-                        text = durationText,
-                        modifier = Modifier.weight(1f, fill = false),
-                        color = subtitleColor,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }) else null,
+            topRankViewers = topRankViewers,
+            audienceAvatarLimit = audienceAvatarLimit,
+            onlineCountBadge = onlineCountBadge,
             onOpenRank = onOpenRank,
             onOpenRedPocket = onOpenRedPocket,
             onOpenMoreRooms = { onOpenMoreRooms?.invoke() },

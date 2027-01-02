@@ -27,11 +27,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.EmojiEmotions
@@ -322,6 +326,8 @@ private fun ChatMessageItem(
     val bubbleShape = remember(tokens.cornerRadiusDp) { RoundedCornerShape(tokens.cornerRadiusDp.dp) }
     val colorScheme = MaterialTheme.colorScheme
     val bubbleBackground = when {
+        item.isSystem && isOverlay -> LiveStatusPalette.MediaScrim.copy(alpha = 0.28f)
+        item.isSystem -> Color.White.copy(alpha = 0.05f)
         isOverlay -> LiveStatusPalette.MediaScrim.copy(alpha = tokens.backgroundAlpha)
         else -> Color.White.copy(alpha = 0.08f)
     }
@@ -330,7 +336,9 @@ private fun ChatMessageItem(
     // light and dark themes instead of relying on a separate hardcoded live palette.
     val readableText = Color.White
     val readableSecondaryText = Color.White.copy(alpha = 0.6f)
-    val usernameColor = if (item.isAdmin) {
+    val usernameColor = if (item.isSystem) {
+        Color.White.copy(alpha = 0.56f)
+    } else if (item.isAdmin) {
         if (isOverlay) LiveStatusPalette.AdminName else colorScheme.tertiary
     } else if (item.isSelf) {
         if (isOverlay) colorScheme.primaryFixed else colorScheme.primary
@@ -339,14 +347,18 @@ private fun ChatMessageItem(
     } else {
         readableText.copy(alpha = tokens.nameAlpha)
     }
-    val bodyColor = if (isOverlay) LiveStatusPalette.MediaContent else readableText
+    val bodyColor = when {
+        item.isSystem -> Color.White.copy(alpha = 0.72f)
+        isOverlay -> LiveStatusPalette.MediaContent
+        else -> readableText
+    }
     val latestOnUserClick by rememberUpdatedState(onUserClick)
     val replyColor = if (isOverlay) LiveStatusPalette.Reply else readableSecondaryText
 
     Box(modifier = Modifier.fillMaxWidth(if (isOverlay && !compact) 0.86f else 1f)) {
         val bubbleModifier = Modifier
             .clip(bubbleShape)
-            .onSecondaryClick(if (item.uid > 0L) { _: Offset -> showMenu = true } else null)
+            .onSecondaryClick(if (!item.isSystem && item.uid > 0L) { _: Offset -> showMenu = true } else null)
             .background(bubbleBackground)
             .padding(horizontal = if (compact) 6.dp else tokens.horizontalPaddingDp.dp, vertical = if (compact) 2.dp else tokens.verticalPaddingDp.dp)
 
@@ -372,9 +384,11 @@ private fun ChatMessageItem(
                         val start = length
                         append("${item.uname.ifBlank { localizedString(R.string.w12_live_viewer_fallback, "直播观众") }}: ")
                         pop()
-                        addLink(androidx.compose.ui.text.LinkAnnotation.Clickable(
-                            tag = "sender", linkInteractionListener = { showMenu = true },
-                        ), start, length)
+                        if (!item.isSystem) {
+                            addLink(androidx.compose.ui.text.LinkAnnotation.Clickable(
+                                tag = "sender", linkInteractionListener = { showMenu = true },
+                            ), start, length)
+                        }
                     }
                     if (item.replyToName.isNotBlank()) {
                         val start = length
@@ -453,8 +467,13 @@ private fun ChatMessageItem(
             androidx.compose.foundation.text.BasicText(
                 text = annotatedText,
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = if (compact) 12.sp else tokens.fontSizeSp.sp,
-                    lineHeight = if (compact) 16.sp else MaterialTheme.typography.bodyMedium.lineHeight,
+                    fontSize = when {
+                        compact && item.isSystem -> 11.5.sp
+                        compact -> 12.sp
+                        item.isSystem -> 12.5.sp
+                        else -> tokens.fontSizeSp.sp
+                    },
+                    lineHeight = if (compact) 16.sp else if (item.isSystem) 18.sp else MaterialTheme.typography.bodyMedium.lineHeight,
                     color = bodyColor, fontWeight = FontWeight.Normal,
                 ),
                 inlineContent = inlineContentMap,
@@ -615,6 +634,7 @@ internal fun LiveChatInputBar(
     compact: Boolean = false,
     selectedPage: Int = 0,
     showPageIndicator: Boolean = false,
+    onSelectPage: ((Int) -> Unit)? = null,
     canLike: Boolean = true,
     onLikeUnavailable: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -626,9 +646,10 @@ internal fun LiveChatInputBar(
     val liquidGlassEnabled = !compact && com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled
     val containerShape = if (compact) RectangleShape else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
     val containerColor = if (compact) Color.Transparent else if (isOverlay) foreground.copy(alpha = 0.10f) else palette.surfaceElevated
+    val reduceMotion = com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion()
     val barContent: @Composable () -> Unit = {
         Box {
-        if (!compact) Spacer(Modifier.fillMaxWidth().height(20.dp).drawWithCache {
+        if (!compact && !liquidGlassEnabled) Spacer(Modifier.fillMaxWidth().height(20.dp).drawWithCache {
             val radius = 20.dp.toPx()
             val outline = androidx.compose.ui.graphics.Path().apply {
                 moveTo(0f, radius)
@@ -638,14 +659,61 @@ internal fun LiveChatInputBar(
             }
             val stroke = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx())
             onDrawBehind {
-                drawPath(outline, foreground.copy(alpha = 0.1f), style = stroke)
+                drawPath(outline, foreground.copy(alpha = 0.12f), style = stroke)
             }
         })
+        if (!compact && showPageIndicator) {
+            val switchPageLabel = stringResource(
+                if (selectedPage == 0) R.string.w12_live_super_chat else R.string.sm_live_danmaku_short
+            )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .then(
+                        if (onSelectPage != null) {
+                            Modifier.clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = androidx.compose.ui.semantics.Role.Button,
+                                onClickLabel = switchPageLabel,
+                                onClick = { onSelectPage(if (selectedPage == 0) 1 else 0) },
+                            )
+                        } else Modifier
+                    )
+                    .padding(top = 5.dp, bottom = 2.dp, start = 16.dp, end = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                for (pageIndex in 0..1) {
+                    val active = selectedPage == pageIndex
+                    val width by animateDpAsState(
+                        targetValue = if (active) 18.dp else 6.dp,
+                        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 180),
+                        label = "liveInputPageDot$pageIndex",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(width)
+                            .height(2.5.dp)
+                            .clip(CircleShape)
+                            .background(foreground.copy(alpha = if (active) 0.72f else 0.24f)),
+                    )
+                }
+            }
+        }
         Row(
             // 悬浮窗内部不再消费系统栏，也不重复铺设圆角底板。
             modifier = Modifier.fillMaxWidth()
                 .then(if (compact) Modifier.height(48.dp) else Modifier.navigationBarsPadding().heightIn(min = LIVE_INPUT_HEIGHT_DP.dp))
-                .padding(if (compact) PaddingValues(horizontal = 4.dp) else PaddingValues(horizontal = 10.dp, vertical = 10.dp)),
+                .padding(
+                    if (compact) PaddingValues(horizontal = 4.dp)
+                    else PaddingValues(
+                        start = 10.dp,
+                        end = 10.dp,
+                        top = if (showPageIndicator) 10.dp else 6.dp,
+                        bottom = 6.dp,
+                    )
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
         ) {
@@ -673,9 +741,10 @@ internal fun LiveChatInputBar(
                         .height(if (compact) 34.dp else 40.dp)
                         .clip(capsuleShape)
                         .background(capsuleFill)
-                        .padding(horizontal = if (compact) 10.dp else 14.dp),
+                        .border(0.5.dp, foreground.copy(alpha = 0.10f), capsuleShape)
+                        .padding(horizontal = if (compact) 10.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (!compact) medalContent?.invoke()
                     AppText(
@@ -683,7 +752,7 @@ internal fun LiveChatInputBar(
                         modifier = Modifier.weight(1f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        color = foreground.copy(alpha = 0.82f),
+                        color = foreground.copy(alpha = 0.78f),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
@@ -813,7 +882,7 @@ internal fun LiveLikeButton(
                 handledPress = false
             },
             interactionSource = pressSource,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.fillMaxSize(),
         ) {
             AppIcon(
                 imageVector = Icons.Outlined.ThumbUpOffAlt,

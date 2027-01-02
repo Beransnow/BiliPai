@@ -1,7 +1,6 @@
 // 文件路径: feature/dynamic/components/ImagePreviewDialog.kt
 package com.android.purebilibili.feature.dynamic.components
 
-import com.android.purebilibili.core.ui.liquidglass.primitives.withGlassCorners
 import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import kotlinx.coroutines.ensureActive
 import com.android.purebilibili.core.ui.AppContentColors
@@ -113,8 +112,6 @@ import com.android.purebilibili.core.ui.rememberAppLikeIcon
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isFinite
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.media3.common.Player
 import androidx.compose.material.icons.Icons
@@ -135,15 +132,13 @@ import com.android.purebilibili.core.ui.rememberAppVisibilityOffIcon
 import com.android.purebilibili.core.ui.rememberAppVisibilityOnIcon
 import com.android.purebilibili.core.ui.AdaptiveLoadingIndicator
 import com.android.purebilibili.core.ui.LocalAppThemeConfig
-import com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed
-import com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource
-import com.android.purebilibili.core.ui.components.AppSurface
+import com.android.purebilibili.core.ui.components.AppDropdownMenu
+import com.android.purebilibili.core.ui.components.AppDropdownMenuItem
+import com.android.purebilibili.core.ui.components.AppGlassMenuAnchor
+import com.android.purebilibili.core.ui.components.LocalAppGlassMenuDarkTheme
 import com.android.purebilibili.core.ui.motion.emphasizedEnterTween
-import com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion
-import com.android.purebilibili.core.ui.performance.isLowBlurBudgetForced
-import com.android.purebilibili.feature.home.components.BottomBarMatchedLiquidDock
+import com.android.purebilibili.core.ui.popup.AppGlassPopupHost
 import com.android.purebilibili.feature.home.components.LocalLiquidGlassRenderConfig
-import top.yukonga.miuix.kmp.blur.Backdrop
 import com.android.purebilibili.core.ui.motion.emphasizedExitTween
 import com.android.purebilibili.core.ui.motion.interactiveSnapSpring
 import com.android.purebilibili.core.store.SettingsManager
@@ -525,32 +520,42 @@ internal fun ImagePreviewOverlayHost(
                             window.setDimAmount(0f)
                         }
                 }
-                Box(Modifier.fillMaxSize()) {
-                    ImagePreviewOverlayContent(
-                        images = request.images,
-                        publicContent = request.publicContent,
-                        livePhotoVideos = request.livePhotoVideos,
-                        initialIndex = request.initialIndex,
-                        sourceRect = request.sourceRect,
-                        sourceRects = request.sourceRects,
-                        sourceKey = request.sourceKey,
-                        requestToken = request.token,
-                        sourceCornerRadiusDp = request.sourceCornerRadiusDp,
-                        textContent = request.textContent,
-                        defaultTextVisible = request.defaultTextVisible,
-                        onImageLongPress = request.onImageLongPress,
-                        pageMotion = request.sourcePageMotion ?: pageMotion,
-                        dismissRequestCount = dismissRequestCount,
-                        onPageSelected = request.onPageSelected,
-                        onDismiss = {
-                            ImagePreviewOverlayController.dismiss(request.token)
-                            request.onDismiss()
-                        },
-                        modifier = modifier
-                            .fillMaxSize()
-                            .zIndex(100f)
-                    )
-                    AppStatusPillHost()
+                val glassAvailable = LocalAppThemeConfig.current.popupGlassEnabled &&
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                val glassTuning = LocalLiquidGlassRenderConfig.current.tuning
+                // 为独立 Dialog 窗口挂载同窗液态玻璃弹窗宿主，使实况胶囊菜单复用标准锚点形变动效。
+                AppGlassPopupHost(
+                    glassAvailable = glassAvailable,
+                    tuning = glassTuning,
+                ) {
+                    CompositionLocalProvider(LocalAppGlassMenuDarkTheme provides true) {
+                        com.android.purebilibili.core.ui.AppStatusPillBackdropHost {
+                            ImagePreviewOverlayContent(
+                                images = request.images,
+                                publicContent = request.publicContent,
+                                livePhotoVideos = request.livePhotoVideos,
+                                initialIndex = request.initialIndex,
+                                sourceRect = request.sourceRect,
+                                sourceRects = request.sourceRects,
+                                sourceKey = request.sourceKey,
+                                requestToken = request.token,
+                                sourceCornerRadiusDp = request.sourceCornerRadiusDp,
+                                textContent = request.textContent,
+                                defaultTextVisible = request.defaultTextVisible,
+                                onImageLongPress = request.onImageLongPress,
+                                pageMotion = request.sourcePageMotion ?: pageMotion,
+                                dismissRequestCount = dismissRequestCount,
+                                onPageSelected = request.onPageSelected,
+                                onDismiss = {
+                                    ImagePreviewOverlayController.dismiss(request.token)
+                                    request.onDismiss()
+                                },
+                                modifier = modifier
+                                    .fillMaxSize()
+                                    .zIndex(100f)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -674,14 +679,22 @@ private fun ImagePreviewOverlayContent(
     fun handleImageSaveResult(success: Boolean, successMessage: String = context.getString(R.string.w11_image_saved)) {
         haptic(resolveImagePreviewSaveFeedback(success))
         AppStatusPillBus.showOrToast(
-            context,
-            if (success) successMessage else context.getString(R.string.w11_save_failed_retry))
+            context = context,
+            message = if (success) successMessage else context.getString(R.string.w11_save_failed_retry),
+            kind = if (success) com.android.purebilibili.core.ui.AppStatusPillKind.SUCCESS else com.android.purebilibili.core.ui.AppStatusPillKind.ERROR,
+            replaceKey = "image_preview_save",
+        )
     }
 
     fun handleImageShareResult(success: Boolean) {
         haptic(resolveImagePreviewSaveFeedback(success))
         if (!success) {
-            AppStatusPillBus.showOrToast(context, context.getString(R.string.w11_share_failed_retry))
+            AppStatusPillBus.showOrToast(
+                context = context,
+                message = context.getString(R.string.w11_share_failed_retry),
+                kind = com.android.purebilibili.core.ui.AppStatusPillKind.ERROR,
+                replaceKey = "image_preview_share",
+            )
         }
     }
 
@@ -805,6 +818,7 @@ private fun ImagePreviewOverlayContent(
         }
         if (storagePermission.isGranted) {
             isSaving = true
+            AppStatusPillBus.loading(context.getString(R.string.w11_saving_dots), replaceKey = "image_preview_save")
             scope.launch {
                 val success = saveImageToGallery(context, imageUrl, publicContent = publicContent)
                 isSaving = false
@@ -822,6 +836,7 @@ private fun ImagePreviewOverlayContent(
         if (imageUrl.isEmpty() || videoUrl.isEmpty() || isSaving) return
         if (storagePermission.isGranted) {
             isSaving = true
+            AppStatusPillBus.loading(context.getString(R.string.w11_saving_dots), replaceKey = "image_preview_save")
             scope.launch {
                 val success = saveMotionPhotoToGallery(context, imageUrl, videoUrl)
                 isSaving = false
@@ -839,6 +854,7 @@ private fun ImagePreviewOverlayContent(
         if (videoUrl.isEmpty() || isSaving) return
         if (storagePermission.isGranted) {
             isSaving = true
+            AppStatusPillBus.loading(context.getString(R.string.w11_saving_dots), replaceKey = "image_preview_save")
             scope.launch {
                 val success = saveLivePhotoVideoToGallery(context, videoUrl)
                 isSaving = false
@@ -857,6 +873,7 @@ private fun ImagePreviewOverlayContent(
         val urls = images.map(::normalizeImageUrl).filter(String::isNotEmpty)
         if (storagePermission.isGranted) {
             isSaving = true
+            AppStatusPillBus.loading(context.getString(R.string.w11_saving_dots), replaceKey = "image_preview_save")
             scope.launch {
                 val success = urls.map { saveImageToGallery(context, it, publicContent = publicContent) }.all { it }
                 isSaving = false
@@ -890,16 +907,12 @@ private fun ImagePreviewOverlayContent(
     val currentPage = pagerState.currentPage
     var isLivePhotoPlaying by remember(currentPage) { mutableStateOf(true) }
     var isLivePhotoEnabled by remember(currentPage) { mutableStateOf(true) }
-    var isLivePhotoMuted by remember(currentPage) { mutableStateOf(false) }
+    // 静音偏好在同一次预览会话内跨页保持，避免用户静音后翻页再次突然外放。
+    var isLivePhotoMuted by remember(requestToken) { mutableStateOf(false) }
     var showLivePhotoMenu by remember(currentPage) { mutableStateOf(false) }
+    var livePhotoLoadFailed by remember(currentPage, currentLiveVideoUrl) { mutableStateOf(false) }
+    var livePhotoRetryTrigger by remember(currentPage, currentLiveVideoUrl) { mutableIntStateOf(0) }
     var livePhotoPlayer by remember { mutableStateOf<Player?>(null) }
-    var livePhotoMenuAnchorOffset by remember { mutableStateOf(IntOffset.Zero) }
-    val actionSheetBackdropSource = rememberChromeBackdropSource(
-        recordingEnabled = showLivePhotoMenu &&
-            LocalAppThemeConfig.current.liquidGlassEnabled &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            LocalChromeBackdropRecordingAllowed.current,
-    )
     // 图片查看器固定绘制在深色媒体背景上，按钮前景已按 MediaContrastPalette 显式配色，
     // 禁用按浅色 colorScheme.surface 合成的槽位纠色，防止浅色模式下白色图标被改黑而消失。
     CompositionLocalProvider(LocalAppButtonSlotColorCorrectionEnabled provides false) {
@@ -907,7 +920,6 @@ private fun ImagePreviewOverlayContent(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .then(actionSheetBackdropSource.modifier)
             .onGloballyPositioned { coordinates ->
                 val originOnScreen = coordinates.localToScreen(Offset.Zero)
                 if (originOnScreen.isFinite) previewOriginOnScreen = originOnScreen
@@ -1551,6 +1563,27 @@ private fun ImagePreviewOverlayContent(
                         } else {
                             rawRotationSteps * 90f
                         }
+                        val currentRawUrl = images.getOrNull(page).orEmpty()
+                        val liveVideoUrl = resolveLivePhotoVideoUrl(
+                            rawUrl = currentRawUrl,
+                            pageIndex = page,
+                            livePhotoVideos = livePhotoVideos
+                        )
+                        // 实况照片按进度平滑淡入；0.7 前不合成，避免飞行早期白白挂播放器。
+                        // 门限用 derivedStateOf 供组合期判断，alpha 在 graphicsLayer 内逐帧读取，不触发重组。
+                        val livePhotoProgressReady by remember {
+                            derivedStateOf {
+                                val backProgress = readBackProgress()
+                                val progress = if (backProgress > 0f) 1f - backProgress else animateTrigger.value
+                                progress >= 0.7f
+                            }
+                        }
+                        val showLivePhotoOverlay =
+                            !liveVideoUrl.isNullOrBlank() &&
+                            isLivePhotoEnabled &&
+                            page == pagerState.currentPage &&
+                            !isDismissing &&
+                            livePhotoProgressReady
                         ZoomableImage(
                             model = previewRequest,
                             initialImage = sourcePlaceholder.image,
@@ -1718,77 +1751,42 @@ private fun ImagePreviewOverlayContent(
                                 }
                             },
                             onClick = {
-                                if (images.size > 1) {
+                                if (showLivePhotoMenu) {
+                                    showLivePhotoMenu = false
+                                } else if (images.size > 1) {
                                     chromeOverlayVisible = !chromeOverlayVisible
                                 } else if (!useCommentPreviewChrome) {
                                     // 单图点击关闭预览
                                     triggerDismiss()
                                 }
-                            }
-                        )
-                        val currentRawUrl = images.getOrNull(page).orEmpty()
-                        val liveVideoUrl = resolveLivePhotoVideoUrl(
-                            rawUrl = currentRawUrl,
-                            pageIndex = page,
-                            livePhotoVideos = livePhotoVideos
-                        )
-                        // 实况照片按进度平滑淡入；0.7 前不合成，避免飞行早期白白挂播放器。
-                        // 门限用 derivedStateOf 供组合期判断，alpha 在 graphicsLayer 内逐帧读取，不触发重组。
-                        val livePhotoProgressReady by remember {
-                            derivedStateOf {
-                                val backProgress = readBackProgress()
-                                val progress = if (backProgress > 0f) 1f - backProgress else animateTrigger.value
-                                progress >= 0.7f
-                            }
-                        }
-                        if (
-                            !liveVideoUrl.isNullOrBlank() &&
-                            isLivePhotoEnabled &&
-                            page == pagerState.currentPage &&
-                            !isDismissing &&
-                            livePhotoProgressReady && activeZoomScale <= 1.05f
-                        ) {
-                            LivePhotoPlayback(
-                                videoUrl = liveVideoUrl,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        val backProgress = readBackProgress()
-                                        alpha = resolveImagePreviewLivePhotoAlpha(
-                                            if (backProgress > 0f) 1f - backProgress else currentTransitionProgress()
-                                        )
-                                    },
-                                isPlaying = isLivePhotoPlaying,
-                                isMuted = isLivePhotoMuted,
-                                playerRef = { livePhotoPlayer = it },
-                                onClick = {
-                                    if (showLivePhotoMenu) {
-                                        showLivePhotoMenu = false
-                                    } else if (images.size > 1) {
-                                        chromeOverlayVisible = !chromeOverlayVisible
-                                    } else if (!useCommentPreviewChrome) {
-                                        triggerDismiss()
-                                    }
-                                },
-                                onLongPress = {
-                                    if (
-                                        page == pagerState.currentPage &&
-                                        shouldHandleImagePreviewLongPressSave(
-                                            longPressSaveEnabled = longPressSaveEnabled,
-                                            imageUrl = imageUrl,
-                                            isSaving = isSaving
-                                        )
-                                    ) {
-                                        haptic(resolveImagePreviewLongPressSaveStartFeedback())
-                                        if (onImageLongPress != null) {
-                                            onImageLongPress(imageUrl)
-                                        } else {
-                                            showOrdinaryImageActions = true
-                                        }
-                                    }
+                            },
+                            alignedOverlayContent = if (showLivePhotoOverlay && liveVideoUrl != null) {
+                                {
+                                    LivePhotoPlayback(
+                                        videoUrl = liveVideoUrl,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .graphicsLayer {
+                                                val backProgress = readBackProgress()
+                                                alpha = resolveImagePreviewLivePhotoAlpha(
+                                                    if (backProgress > 0f) 1f - backProgress else currentTransitionProgress()
+                                                )
+                                            },
+                                        isPlaying = isLivePhotoPlaying,
+                                        isMuted = isLivePhotoMuted,
+                                        retryTrigger = livePhotoRetryTrigger,
+                                        playerRef = { livePhotoPlayer = it },
+                                        onErrorStateChanged = { failed ->
+                                            if (page == pagerState.currentPage) {
+                                                livePhotoLoadFailed = failed
+                                            }
+                                        },
+                                    )
                                 }
-                            )
-                        }
+                            } else {
+                                null
+                            },
+                        )
                     }
                 }
             }
@@ -1812,36 +1810,6 @@ private fun ImagePreviewOverlayContent(
                     safeInsetEnd = safeDrawingPadding.calculateEndPadding(layoutDirection),
                     safeInsetBottom = safeDrawingPadding.calculateBottomPadding()
                 )
-                if (currentPageHasHdr && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(
-                                start = overlayPadding.start + AppSpacingTokens.Medium,
-                                top = overlayPadding.top + AppSpacingTokens.Medium,
-                            )
-                            .clip(CircleShape)
-                            .background(
-                                if (ultraHdrBoostEnabled) {
-                                    MediaContrastPalette.Scrim.copy(alpha = 0.72f)
-                                } else {
-                                    MediaContrastPalette.Scrim.copy(alpha = 0.42f)
-                                }
-                            )
-                            .appActionClickable {
-                                ultraHdrBoostEnabled = !ultraHdrBoostEnabled
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    ) {
-                        AppText(
-                            text = if (ultraHdrBoostEnabled) "Ultra HDR" else stringResource(R.string.w11_hdr_off),
-                            color = MediaContrastPalette.Foreground.copy(
-                                alpha = if (ultraHdrBoostEnabled) 0.96f else 0.7f
-                            ),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                }
                 val resolvedText = resolveImagePreviewText(
                     textContent = textContent,
                     currentPage = pagerState.currentPage,
@@ -2295,9 +2263,16 @@ private fun ImagePreviewOverlayContent(
                         }
                     }
                 }
-                } else if (previewRotateButtonVisible) {
-                    ImagePreviewRotateButton(
-                        onClick = rotateCurrentPage,
+                } else if (
+                    previewRotateButtonVisible ||
+                    (!currentLiveVideoUrl.isNullOrBlank() && isLivePhotoEnabled)
+                ) {
+                    ImagePreviewTopEndActions(
+                        showLiveAudioToggle = !currentLiveVideoUrl.isNullOrBlank() && isLivePhotoEnabled,
+                        isLivePhotoMuted = isLivePhotoMuted,
+                        onToggleMute = { isLivePhotoMuted = !isLivePhotoMuted },
+                        showRotateButton = previewRotateButtonVisible,
+                        onRotate = rotateCurrentPage,
                         enabled = !isDismissing && !isPreparingDismiss,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -2393,103 +2368,61 @@ private fun ImagePreviewOverlayContent(
                     }
                 }
 
-                // 左上角实况照片控制胶囊（菜单在同窗外层渲染以复用 Backdrop 实时模糊）
-                if (!currentLiveVideoUrl.isNullOrBlank() && !useCommentPreviewChrome) {
-                    Box(
+                // 左上角控制组：实况胶囊 + Ultra HDR 徽标横向排布防重叠，加载失败重试条紧随其下避开底栏与导航栏。
+                val showLivePhotoPill = !currentLiveVideoUrl.isNullOrBlank() && !useCommentPreviewChrome
+                val showUltraHdrBadge = currentPageHasHdr && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+                val showLivePhotoRetry = showLivePhotoPill && isLivePhotoEnabled && livePhotoLoadFailed
+                if (showLivePhotoPill || showUltraHdrBadge || showLivePhotoRetry) {
+                    ImagePreviewTopStartControls(
+                        showLivePhotoPill = showLivePhotoPill,
+                        isLivePhotoEnabled = isLivePhotoEnabled,
+                        showLivePhotoMenu = showLivePhotoMenu,
+                        onOpenLivePhotoMenu = { showLivePhotoMenu = true },
+                        onDismissLivePhotoMenu = { showLivePhotoMenu = false },
+                        onToggleLivePhoto = {
+                            isLivePhotoEnabled = !isLivePhotoEnabled
+                            if (isLivePhotoEnabled) {
+                                isLivePhotoPlaying = true
+                                livePhotoLoadFailed = false
+                            }
+                            showLivePhotoMenu = false
+                        },
+                        onReplayLivePhoto = {
+                            isLivePhotoEnabled = true
+                            isLivePhotoPlaying = true
+                            livePhotoLoadFailed = false
+                            livePhotoPlayer?.seekTo(0)
+                            livePhotoPlayer?.play()
+                            showLivePhotoMenu = false
+                        },
+                        onSaveMotionPhoto = {
+                            showLivePhotoMenu = false
+                            currentLiveVideoUrl?.let { requestSaveMotionPhoto(currentImageUrl, it) }
+                        },
+                        onSaveLiveVideo = {
+                            showLivePhotoMenu = false
+                            currentLiveVideoUrl?.let { requestSaveLivePhotoVideo(it) }
+                        },
+                        showUltraHdrBadge = showUltraHdrBadge,
+                        ultraHdrBoostEnabled = ultraHdrBoostEnabled,
+                        onToggleUltraHdr = { ultraHdrBoostEnabled = !ultraHdrBoostEnabled },
+                        showLivePhotoRetry = showLivePhotoRetry,
+                        onRetryLivePhoto = {
+                            livePhotoLoadFailed = false
+                            livePhotoRetryTrigger += 1
+                        },
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(
-                                start = maxOf(12.dp, safeDrawingPadding.calculateStartPadding(layoutDirection) + 4.dp),
-                                top = overlayPadding.top
-                            )
-                            .onGloballyPositioned { coordinates ->
-                                val pos = coordinates.positionInRoot()
-                                livePhotoMenuAnchorOffset = IntOffset(
-                                    x = pos.x.roundToInt(),
-                                    y = (pos.y + coordinates.size.height).roundToInt(),
-                                )
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(MediaContrastPalette.Scrim.copy(alpha = 0.65f))
-                                .appActionClickable { showLivePhotoMenu = !showLivePhotoMenu }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            LivePhotoIcon(
-                                enabled = isLivePhotoEnabled,
-                                tint = Color.White.copy(alpha = if (isLivePhotoEnabled) 1f else 0.8f),
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            AppText(
-                                text = stringResource(if (isLivePhotoEnabled) R.string.w11_live_photo else R.string.w11_live_photo_off),
-                                color = Color.White,
-                                fontSize = MaterialTheme.typography.labelMedium.fontSize,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            AppIcon(
-                                imageVector = if (showLivePhotoMenu) rememberAppChevronUpIcon() else rememberAppChevronDownIcon(),
-                                contentDescription = stringResource(R.string.w11_live_photo_menu),
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
-
-                // 声音开关和实况菜单共用顶部安全区。
-                if (!currentLiveVideoUrl.isNullOrBlank() && isLivePhotoEnabled) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(
-                                end = maxOf(12.dp, safeDrawingPadding.calculateEndPadding(layoutDirection) + 4.dp),
+                                start = overlayPadding.start,
                                 top = overlayPadding.top,
                             )
-                            .clip(CircleShape)
-                            .background(MediaContrastPalette.Scrim.copy(alpha = 0.65f))
-                            .appActionClickable { isLivePhotoMuted = !isLivePhotoMuted }
-                            .padding(8.dp)
-                    ) {
-                        AppIcon(
-                            imageVector = if (isLivePhotoMuted) {
-                                Icons.AutoMirrored.Filled.VolumeOff
-                            } else {
-                                Icons.AutoMirrored.Filled.VolumeUp
-                            },
-                            contentDescription = stringResource(if (isLivePhotoMuted) R.string.w11_unmute else R.string.w11_mute),
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                            .then(chromeModifier),
+                    )
                 }
             }
             }
     }
-    ImagePreviewLivePhotoMenuOverlay(
-        visible = showLivePhotoMenu && !currentLiveVideoUrl.isNullOrBlank(),
-        backdrop = actionSheetBackdropSource.backdrop,
-        anchorOffset = livePhotoMenuAnchorOffset,
-        isLivePhotoEnabled = isLivePhotoEnabled,
-        onDismiss = { showLivePhotoMenu = false },
-        onToggleLivePhoto = {
-            isLivePhotoEnabled = !isLivePhotoEnabled
-            if (isLivePhotoEnabled) {
-                isLivePhotoPlaying = true
-            }
-            showLivePhotoMenu = false
-        },
-        onReplay = {
-            isLivePhotoEnabled = true
-            isLivePhotoPlaying = true
-            livePhotoPlayer?.seekTo(0)
-            livePhotoPlayer?.play()
-            showLivePhotoMenu = false
-        },
-    )
     ImagePreviewActionBottomSheet(
         visible = showOrdinaryImageActions,
         hasLivePhoto = !currentLiveVideoUrl.isNullOrBlank(),
@@ -2536,151 +2469,6 @@ private data class ImagePreviewSheetActionItem(
     val icon: ImageVector,
     val onClick: () -> Unit,
 )
-
-@Composable
-private fun ImagePreviewLivePhotoMenuOverlay(
-    visible: Boolean,
-    backdrop: Backdrop?,
-    anchorOffset: IntOffset,
-    isLivePhotoEnabled: Boolean,
-    onDismiss: () -> Unit,
-    onToggleLivePhoto: () -> Unit,
-    onReplay: () -> Unit,
-) {
-    val reduceMotion = rememberSystemReduceMotion()
-    val glassEnabled = LocalAppThemeConfig.current.liquidGlassEnabled &&
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-    val blurAllowed = glassEnabled &&
-        backdrop != null &&
-        !reduceMotion &&
-        !isLowBlurBudgetForced()
-    val menuShape = RoundedCornerShape(16.dp).withGlassCorners(glassEnabled)
-    val refreshIcon = rememberAppRefreshIcon()
-
-    Box(modifier = Modifier.fillMaxSize().zIndex(115f)) {
-        if (visible) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    )
-            )
-        }
-        AnimatedVisibility(
-            visible = visible,
-            modifier = Modifier.offset {
-                IntOffset(
-                    x = anchorOffset.x,
-                    y = anchorOffset.y + 6.dp.roundToPx(),
-                )
-            },
-            enter = if (reduceMotion) {
-                EnterTransition.None
-            } else {
-                fadeIn(tween(150)) + slideInVertically(emphasizedEnterTween(180)) { -it / 4 }
-            },
-            exit = if (reduceMotion) {
-                ExitTransition.None
-            } else {
-                fadeOut(tween(120)) + slideOutVertically(tween(130)) { -it / 4 }
-            },
-        ) {
-            val menuContent: @Composable () -> Unit = {
-                Column(
-                    modifier = Modifier
-                        .width(IntrinsicSize.Max)
-                        .padding(vertical = 4.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .appActionClickable(onClick = onToggleLivePhoto)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LivePhotoIcon(enabled = !isLivePhotoEnabled)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        AppText(
-                            text = stringResource(
-                                if (isLivePhotoEnabled) R.string.w11_turn_off_live_photo
-                                else R.string.w11_turn_on_live_photo
-                            ),
-                            color = Color.White.copy(alpha = 0.96f),
-                            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
-                            .height(0.5.dp)
-                            .background(Color.White.copy(alpha = 0.12f))
-                    )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .appActionClickable(onClick = onReplay)
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AppIcon(
-                            imageVector = refreshIcon,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.9f),
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        AppText(
-                            text = stringResource(R.string.w11_replay),
-                            color = Color.White.copy(alpha = 0.96f),
-                            fontSize = MaterialTheme.typography.bodyMedium.fontSize,
-                        )
-                    }
-                }
-            }
-
-            if (blurAllowed) {
-                val tuning = LocalLiquidGlassRenderConfig.current.tuning
-                BottomBarMatchedLiquidDock(
-                    backdrop = backdrop,
-                    containerColor = Color(0xFF1A1C20).copy(alpha = 0.56f),
-                    shape = menuShape,
-                    blurEnabled = true,
-                    glassEnabled = true,
-                    drawShellLens = true,
-                    shellLensIntensity = 0.62f,
-                    blurRadius = 20.dp,
-                    liquidGlassTuning = tuning,
-                    modifier = Modifier.border(0.75.dp, Color.White.copy(alpha = 0.18f), menuShape),
-                ) {
-                    menuContent()
-                }
-            } else if (glassEnabled) {
-                Box(
-                    modifier = Modifier
-                        .clip(menuShape)
-                        .background(Color(0xFF1A1C20).copy(alpha = 0.88f))
-                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), menuShape),
-                ) {
-                    menuContent()
-                }
-            } else {
-                AppSurface(
-                    modifier = Modifier.border(0.6.dp, Color.White.copy(alpha = 0.08f), menuShape),
-                    shape = menuShape,
-                    color = Color(0xFF1C1E22),
-                    contentColor = Color.White,
-                    tonalElevation = 6.dp,
-                ) {
-                    menuContent()
-                }
-            }
-        }
-    }
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2854,6 +2642,240 @@ private fun ImagePreviewCommentTopBar(
                     modifier = Modifier.size(AppSpacingTokens.ExtraLarge - AppSpacingTokens.Micro / 2)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ImagePreviewTopStartControls(
+    showLivePhotoPill: Boolean,
+    isLivePhotoEnabled: Boolean,
+    showLivePhotoMenu: Boolean,
+    onOpenLivePhotoMenu: () -> Unit,
+    onDismissLivePhotoMenu: () -> Unit,
+    onToggleLivePhoto: () -> Unit,
+    onReplayLivePhoto: () -> Unit,
+    onSaveMotionPhoto: () -> Unit,
+    onSaveLiveVideo: () -> Unit,
+    showUltraHdrBadge: Boolean,
+    ultraHdrBoostEnabled: Boolean,
+    onToggleUltraHdr: () -> Unit,
+    showLivePhotoRetry: Boolean,
+    onRetryLivePhoto: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val refreshIcon = rememberAppRefreshIcon()
+    val photoIcon = rememberAppPhotoIcon()
+    val playIcon = rememberAppPlayIcon()
+
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(AppSpacingTokens.Small),
+        horizontalAlignment = Alignment.Start,
+    ) {
+        if (showLivePhotoPill || showUltraHdrBadge) {
+            Row(
+                modifier = Modifier.heightIn(min = AppChromeSizeTokens.MinimumTouchTarget),
+                horizontalArrangement = Arrangement.spacedBy(AppSpacingTokens.Small),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (showLivePhotoPill) {
+                    AppGlassMenuAnchor(onOpen = onOpenLivePhotoMenu) {
+                        Row(
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(CircleShape)
+                                .background(MediaContrastPalette.Scrim.copy(alpha = 0.56f))
+                                .appActionClickable(
+                                    onClick = {
+                                        if (showLivePhotoMenu) {
+                                            onDismissLivePhotoMenu()
+                                        } else {
+                                            onOpenLivePhotoMenu()
+                                        }
+                                    }
+                                )
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LivePhotoIcon(
+                                enabled = isLivePhotoEnabled,
+                                tint = MediaContrastPalette.Foreground.copy(
+                                    alpha = if (isLivePhotoEnabled) 1f else 0.8f
+                                ),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            AppText(
+                                text = stringResource(
+                                    if (isLivePhotoEnabled) R.string.w11_live_photo else R.string.w11_live_photo_off
+                                ),
+                                color = MediaContrastPalette.Foreground,
+                                fontSize = MaterialTheme.typography.labelMedium.fontSize,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            AppIcon(
+                                imageVector = if (showLivePhotoMenu) rememberAppChevronUpIcon() else rememberAppChevronDownIcon(),
+                                contentDescription = stringResource(R.string.w11_live_photo_menu),
+                                tint = MediaContrastPalette.Foreground,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        AppDropdownMenu(
+                            expanded = showLivePhotoMenu,
+                            onDismissRequest = onDismissLivePhotoMenu,
+                        ) {
+                            AppDropdownMenuItem(
+                                text = {
+                                    AppText(
+                                        stringResource(
+                                            if (isLivePhotoEnabled) R.string.w11_turn_off_live_photo
+                                            else R.string.w11_turn_on_live_photo
+                                        )
+                                    )
+                                },
+                                leadingIcon = {
+                                    LivePhotoIcon(
+                                        enabled = !isLivePhotoEnabled,
+                                        tint = LocalContentColor.current,
+                                    )
+                                },
+                                onClick = onToggleLivePhoto,
+                            )
+                            AppDropdownMenuItem(
+                                text = { AppText(stringResource(R.string.w11_replay)) },
+                                leadingIcon = {
+                                    AppIcon(
+                                        imageVector = refreshIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = onReplayLivePhoto,
+                            )
+                            AppDropdownMenuItem(
+                                text = { AppText(stringResource(R.string.w11_save_motion_photo)) },
+                                leadingIcon = {
+                                    AppIcon(
+                                        imageVector = photoIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = onSaveMotionPhoto,
+                            )
+                            AppDropdownMenuItem(
+                                text = { AppText(stringResource(R.string.w11_save_live_video_mp4)) },
+                                leadingIcon = {
+                                    AppIcon(
+                                        imageVector = playIcon,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = onSaveLiveVideo,
+                            )
+                        }
+                    }
+                }
+                if (showUltraHdrBadge) {
+                    Box(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (ultraHdrBoostEnabled) {
+                                    MediaContrastPalette.Scrim.copy(alpha = 0.72f)
+                                } else {
+                                    MediaContrastPalette.Scrim.copy(alpha = 0.42f)
+                                }
+                            )
+                            .appActionClickable(onClick = onToggleUltraHdr)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AppText(
+                            text = if (ultraHdrBoostEnabled) "Ultra HDR" else stringResource(R.string.w11_hdr_off),
+                            color = MediaContrastPalette.Foreground.copy(
+                                alpha = if (ultraHdrBoostEnabled) 0.96f else 0.7f
+                            ),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+            }
+        }
+        if (showLivePhotoRetry) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 36.dp)
+                    .clip(CircleShape)
+                    .background(MediaContrastPalette.Scrim.copy(alpha = 0.65f))
+                    .appActionClickable(onClick = onRetryLivePhoto)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                AppIcon(
+                    imageVector = rememberAppRefreshIcon(),
+                    contentDescription = null,
+                    tint = MediaContrastPalette.Foreground,
+                    modifier = Modifier.size(14.dp),
+                )
+                AppText(
+                    text = stringResource(R.string.w11_live_load_failed_tap_retry),
+                    color = MediaContrastPalette.Foreground,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ImagePreviewTopEndActions(
+    showLiveAudioToggle: Boolean,
+    isLivePhotoMuted: Boolean,
+    onToggleMute: () -> Unit,
+    showRotateButton: Boolean,
+    onRotate: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(AppSpacingTokens.Small),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showLiveAudioToggle) {
+            AppFilledIconButton(
+                onClick = onToggleMute,
+                enabled = enabled,
+                colors = AppIconButtonDefaults.colors(
+                    containerColor = MediaContrastPalette.Scrim.copy(0.5f),
+                    contentColor = MediaContrastPalette.Foreground,
+                    disabledContainerColor = MediaContrastPalette.Scrim.copy(0.32f),
+                    disabledContentColor = MediaContrastPalette.Foreground.copy(alpha = 0.5f),
+                ),
+            ) {
+                AppIcon(
+                    imageVector = if (isLivePhotoMuted) {
+                        Icons.AutoMirrored.Filled.VolumeOff
+                    } else {
+                        Icons.AutoMirrored.Filled.VolumeUp
+                    },
+                    contentDescription = stringResource(
+                        if (isLivePhotoMuted) R.string.w11_unmute else R.string.w11_mute
+                    ),
+                    tint = MediaContrastPalette.Foreground,
+                )
+            }
+        }
+        if (showRotateButton) {
+            ImagePreviewRotateButton(
+                onClick = onRotate,
+                enabled = enabled,
+            )
         }
     }
 }
@@ -3254,6 +3276,8 @@ suspend fun saveMotionPhotoToGallery(
         try {
             // 1. 下载实况视频 MP4 数据——直接落盘临时文件，避免把上百 MB 视频整体读进 Java 堆
             val videoConn = java.net.URL(videoUrl).openConnection() as java.net.HttpURLConnection
+            videoConn.connectTimeout = 15_000
+            videoConn.readTimeout = 30_000
             videoConn.setRequestProperty("Referer", "https://www.bilibili.com/")
             videoConn.setRequestProperty("User-Agent", BROWSER_USER_AGENT)
             videoConn.connect()
@@ -3282,6 +3306,8 @@ suspend fun saveMotionPhotoToGallery(
 
             // 2. 下载并转码静态图片为标准 JPEG
             val imageConn = java.net.URL(normalizeImageUrl(imageUrl)).openConnection() as java.net.HttpURLConnection
+            imageConn.connectTimeout = 15_000
+            imageConn.readTimeout = 30_000
             imageConn.setRequestProperty("Referer", "https://www.bilibili.com/")
             imageConn.setRequestProperty("User-Agent", BROWSER_USER_AGENT)
             imageConn.connect()
@@ -3568,6 +3594,7 @@ suspend fun saveMotionPhotoToGallery(
             Log.d("ImagePreview", "Motion photo saved successfully: $fileName, size: ${jpegSegmentBytes.size + videoSize}")
             true
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e("ImagePreview", "Error saving motion photo", e)
             false
         }
@@ -3582,6 +3609,8 @@ suspend fun saveLivePhotoVideoToGallery(context: android.content.Context, videoU
         try {
             val url = java.net.URL(videoUrl)
             val connection = url.openConnection() as java.net.HttpURLConnection
+            connection.connectTimeout = 15_000
+            connection.readTimeout = 30_000
             connection.setRequestProperty("Referer", "https://www.bilibili.com/")
             connection.setRequestProperty(
                 "User-Agent",
@@ -3590,12 +3619,26 @@ suspend fun saveLivePhotoVideoToGallery(context: android.content.Context, videoU
             connection.connect()
 
             if (connection.responseCode !in 200..299) {
+                connection.disconnect()
                 Log.e("ImagePreview", "Failed to download live video: ${connection.responseCode}")
                 return@withContext false
             }
 
             val fileName = "BiliPai_Live_${System.currentTimeMillis()}.mp4"
             val mimeType = "video/mp4"
+
+            val treeUri = SettingsManager.getImageSaveTreeUriSync(context)
+            if (resolveImageSaveDestination(treeUri) == ImageSaveDestination.SAF_TREE) {
+                val savedToCustom = connection.inputStream.use { input ->
+                    saveStreamToCustomImageSaveDirectory(context, input, fileName, mimeType)
+                }
+                connection.disconnect()
+                if (savedToCustom) {
+                    Log.d("ImagePreview", "Live photo video saved to custom directory: $fileName")
+                    return@withContext true
+                }
+                return@withContext false
+            }
 
             val contentValues = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
@@ -3632,6 +3675,7 @@ suspend fun saveLivePhotoVideoToGallery(context: android.content.Context, videoU
             Log.d("ImagePreview", "Live photo video saved successfully: $fileName")
             true
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e("ImagePreview", "Error saving live photo video", e)
             false
         }

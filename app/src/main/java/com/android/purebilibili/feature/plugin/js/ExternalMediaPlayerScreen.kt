@@ -863,7 +863,8 @@ fun ExternalMediaPlayerScreen(
                                 lastAppliedVolumeStep = startVol
                                 externalVolumeCapSession.onStart(volumeFraction)
                                 val attrBright = activity?.window?.attributes?.screenBrightness ?: -1f
-                                currentBrightness = if (attrBright in 0f..1f) attrBright else 0.5f
+                                currentBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                                    .readWindowOrSystemBrightnessFraction(context, attrBright)
                             },
                             onDrag = { change, dragAmount ->
                                 if (mode == VideoGestureMode.None) {
@@ -894,7 +895,8 @@ fun ExternalMediaPlayerScreen(
                                         val delta = -dragAmount.y / size.height.coerceAtLeast(1)
                                         currentBrightness = (currentBrightness + delta).coerceIn(0.02f, 1f)
                                         val lp = hostWindow.attributes
-                                        lp.screenBrightness = currentBrightness
+                                        lp.screenBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                                            .sliderToWindowBrightness(currentBrightness)
                                         hostWindow.attributes = lp
                                         activeGestureMode = VideoGestureMode.Brightness
                                         activeGesturePercent = currentBrightness

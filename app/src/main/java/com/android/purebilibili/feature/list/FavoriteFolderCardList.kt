@@ -52,6 +52,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -268,6 +269,7 @@ internal fun FavoriteFolderCardList(
                 activeInSplitPane = compactPane && activeFolderMediaId != null && mediaId == activeFolderMediaId,
                 compactPane = compactPane,
                 onLongClick = { if (selectionEnabled) onStartSelection(folder) },
+                modifier = Modifier.animateItem(),
             )
         }
         if (!selectionMode && subscribedFoldersCount > 0 && searchQuery.isBlank()) {
@@ -315,11 +317,16 @@ private fun FavoriteFolderCard(
     )
 
     val shape = AppShapes.container(ContainerLevel.Card)
-    val activeContainerColor = if (activeInSplitPane) {
-        AppContentColors.accent().copy(alpha = 0.12f)
-    } else {
-        androidx.compose.ui.graphics.Color.Transparent
-    }
+    val accentColor = AppContentColors.accent()
+    val containerTintColor = animateColorAsState(
+        targetValue = when {
+            selectionMode && selected -> accentColor.copy(alpha = 0.10f)
+            activeInSplitPane -> accentColor.copy(alpha = 0.12f)
+            else -> androidx.compose.ui.graphics.Color.Transparent
+        },
+        animationSpec = tween(duration),
+        label = "favoriteFolderContainerTint",
+    )
     val control = rememberSystemWindowNavigationControl(
         target = if (transitionEnabled && !selectionMode) favoriteFolderDetailKey(folder) else null,
         shape = shape,
@@ -331,7 +338,7 @@ private fun FavoriteFolderCard(
             .heightIn(min = if (compactPane) 76.dp else 96.dp)
             .then(control.modifier)
             .clip(shape)
-            .background(activeContainerColor)
+            .drawBehind { drawRect(containerTintColor.value) }
             .semantics {
                 if (selectionMode) this.selected = selected
                 else if (compactPane) this.selected = activeInSplitPane

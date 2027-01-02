@@ -57,6 +57,7 @@ import com.android.purebilibili.core.ui.components.appVerticalScroll as vertical
 import androidx.compose.material3.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.outlined.PlayCircle
@@ -1606,14 +1607,24 @@ private fun ProfileSpaceContent(
             showAdjustmentSheet = true
         }
     }
+    val accountAvatarScope = rememberCoroutineScope()
+    val currentAccountMid by rememberUpdatedState(user.mid)
     val accountAvatarPicker = rememberLauncherForActivityResult(contract = PickGalleryVisualMedia()) { uri: Uri? ->
         val mid = accountAvatarPickerMid
         accountAvatarPickerMid = null
-        if (uri != null && mid == user.mid) {
-            if (context.contentResolver.getType(uri)?.equals("image/gif", ignoreCase = true) == true) {
-                AppStatusPillBus.showOrToast(context, context.getString(R.string.profile_gif_avatar_unsupported))
-            } else {
-                accountAvatarCrop = uri.toString()
+        if (uri != null && mid == currentAccountMid) {
+            accountAvatarScope.launch {
+                val isGif = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.getType(uri)?.equals("image/gif", ignoreCase = true) == true
+                    }.getOrDefault(false)
+                }
+                if (mid != currentAccountMid) return@launch
+                if (isGif) {
+                    AppStatusPillBus.showOrToast(context, context.getString(R.string.profile_gif_avatar_unsupported))
+                } else {
+                    accountAvatarCrop = uri.toString()
+                }
             }
         }
     }
@@ -2885,15 +2896,15 @@ private fun ProfileQuickAccessDashboard(
     val offlineIcon = rememberAppDownloadIcon()
     val historyLabel = stringResource(R.string.bottom_nav_history)
     val historyIcon = rememberAppHistoryIcon()
-    val subscriptionLabel = stringResource(R.string.bottom_nav_subscriptions)
-    val subscriptionIcon = rememberAppBookmarkIcon()
+    val favoriteLabel = stringResource(R.string.bottom_nav_favorite)
+    val favoriteIcon = Icons.Outlined.StarBorder
     val watchLaterLabel = stringResource(R.string.bottom_nav_watch_later_desc)
     val watchLaterIcon = rememberAppWatchLaterIcon()
     val shortcuts = visibleShortcuts.map { shortcut ->
         shortcut to when (shortcut) {
             ProfileQuickShortcut.OFFLINE_CACHE -> ProfileQuickAccess(offlineLabel, offlineIcon, BiliPaiNavKey.DownloadList, onDownloadClick)
             ProfileQuickShortcut.HISTORY -> ProfileQuickAccess(historyLabel, historyIcon, BiliPaiNavKey.History, onHistoryClick)
-            ProfileQuickShortcut.SUBSCRIPTIONS -> ProfileQuickAccess(subscriptionLabel, subscriptionIcon, BiliPaiNavKey.FavoriteSubscribed, onSubscriptionClick)
+            ProfileQuickShortcut.SUBSCRIPTIONS -> ProfileQuickAccess(favoriteLabel, favoriteIcon, BiliPaiNavKey.Favorite, onFavoriteClick)
             ProfileQuickShortcut.WATCH_LATER -> ProfileQuickAccess(watchLaterLabel, watchLaterIcon, BiliPaiNavKey.WatchLater, onWatchLaterClick)
         }
     }

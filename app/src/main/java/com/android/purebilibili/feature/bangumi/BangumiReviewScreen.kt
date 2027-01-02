@@ -437,7 +437,10 @@ fun BangumiReviewScreen(
                     )
                 }
             }
-            Box(Modifier.align(Alignment.BottomEnd).padding(16.dp).navigationBarsPadding()) {
+            com.android.purebilibili.core.ui.components.AppGlassMenuAnchor(
+                modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).navigationBarsPadding(),
+                onOpen = { showPostMenu = true },
+            ) {
                 AppFloatingActionButton(onClick = { showPostMenu = true }) {
                     AppIcon(Icons.Outlined.Edit, contentDescription = stringResource(R.string.w12_pgm_write_review))
                 }

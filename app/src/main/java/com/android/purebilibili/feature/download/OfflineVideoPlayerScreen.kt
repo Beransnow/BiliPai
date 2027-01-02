@@ -303,13 +303,11 @@ fun OfflineVideoPlayerScreen(
     var speedPreferenceWrite by remember { mutableStateOf<Job?>(null) }
     val showOfflineFeedback: (String) -> Unit = { feedbackMessage ->
         if (feedbackMessage.isNotBlank()) {
-            feedbackScope.launch {
-                offlineSnackbarHostState.currentSnackbarData?.dismiss()
-                offlineSnackbarHostState.showSnackbar(
-                    message = feedbackMessage,
-                    duration = SnackbarDuration.Short,
-                )
-            }
+            AppStatusPillBus.showOrToast(
+                context = context,
+                message = feedbackMessage,
+                replaceKey = "offline_player_feedback",
+            )
         }
     }
     val currentLongPressSpeedLockFeedbackEnabled by rememberUpdatedState(
@@ -1403,9 +1401,16 @@ fun OfflineVideoPlayerScreen(
                                     if (playerInteractionSettings.setSystemBrightnessEnabled) {
                                         val finalBrightness = gesturePercent.coerceIn(0f, 1f)
                                         val appContext = context.applicationContext
-                                        playbackPersistenceScope.launch {
-                                            com.android.purebilibili.core.util.SystemBrightnessController
-                                                .writeSystemBrightnessFraction(appContext, finalBrightness)
+                                        val hostWindow = getActivity()?.window
+                                        playbackPersistenceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                            val status = com.android.purebilibili.core.util.SystemBrightnessController
+                                                .writeSystemBrightnessFractionWithStatus(appContext, finalBrightness)
+                                            if (com.android.purebilibili.core.util.shouldClearWindowBrightnessOverrideAfterSystemWrite(status)) {
+                                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                                    com.android.purebilibili.core.util.SystemBrightnessController
+                                                        .clearWindowBrightnessOverride(hostWindow)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1475,12 +1480,8 @@ fun OfflineVideoPlayerScreen(
                                             VideoGestureMode.None -> isGestureVisible = false
                                             VideoGestureMode.Brightness -> {
                                                 val currentWindowBrightness = getActivity()?.window?.attributes?.screenBrightness ?: -1f
-                                                startBrightness = if (currentWindowBrightness >= 0f) {
-                                                    currentWindowBrightness
-                                                } else {
-                                                    com.android.purebilibili.core.util.SystemBrightnessController
-                                                        .readSystemBrightnessFraction(context)
-                                                }
+                                                startBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                                                    .readWindowOrSystemBrightnessFraction(context, currentWindowBrightness)
                                                 val initialBrightness = startBrightness.coerceIn(0f, 1f)
                                                 gesturePercent = initialBrightness
                                                 lastAppliedBrightness = initialBrightness
@@ -1536,7 +1537,8 @@ fun OfflineVideoPlayerScreen(
                                                 .shouldApplyGestureBrightnessUpdate(newBrightness, lastAppliedBrightness)
                                         ) {
                                             getActivity()?.window?.attributes = getActivity()?.window?.attributes?.apply {
-                                                screenBrightness = newBrightness
+                                                screenBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                                                    .sliderToWindowBrightness(newBrightness)
                                             }
                                             lastAppliedBrightness = newBrightness
                                         }

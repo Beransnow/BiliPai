@@ -610,4 +610,26 @@ class ImagePreviewTransitionPolicyTest {
         assertTrue(diagonal < yOnly, "diagonal fling toward source should carry faster return velocity: $diagonal vs $yOnly")
         assertTrue(diagonal <= 0f)
     }
+
+    @Test
+    fun shouldLivePhotoAutoResume_requiresBothPlayingStateAndResumedLifecycle() {
+        assertTrue(shouldLivePhotoAutoResume(isPlaying = true, isLifecycleResumed = true))
+        assertFalse(shouldLivePhotoAutoResume(isPlaying = false, isLifecycleResumed = true))
+        assertFalse(shouldLivePhotoAutoResume(isPlaying = true, isLifecycleResumed = false))
+        assertFalse(shouldLivePhotoAutoResume(isPlaying = false, isLifecycleResumed = false))
+    }
+
+    @Test
+    fun normalizeLivePhotoVideoUrl_normalizesSupportedSchemesOnly() {
+        assertEquals(
+            "https://upos-sz.bilivideo.com/live.mp4",
+            normalizeLivePhotoVideoUrl("//upos-sz.bilivideo.com/live.mp4"),
+        )
+        assertEquals(
+            "https://upos-sz.bilivideo.com/live.mp4",
+            normalizeLivePhotoVideoUrl("http://upos-sz.bilivideo.com/live.mp4"),
+        )
+        assertNull(normalizeLivePhotoVideoUrl("   "))
+        assertNull(normalizeLivePhotoVideoUrl("file:///tmp/live.mp4"))
+    }
 }

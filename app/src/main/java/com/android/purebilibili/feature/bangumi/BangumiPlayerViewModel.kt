@@ -781,43 +781,49 @@ class BangumiPlayerViewModel : BasePlayerViewModel() {
             var durlSegmentUrls: List<String> = emptyList()
             var selectedQuality = playData.quality
             val requestedAudioQuality = resolveConfiguredAudioQuality()
-            val audioSelection = playData.dash?.let { dash ->
-                resolveAudioStreamSelection(
-                    dash = dash,
-                    requestedAudioQuality = requestedAudioQuality,
-                    playbackSpeed = exoPlayer?.playbackParameters?.speed ?: 1.0f,
-                    isDolbyAudioSupported = MediaUtils.isDolbyAtmosAudioSupported(),
-                    isDolbyAudioSoftwareDecoded = MediaUtils.isDolbySoftwareAudioDecoderRequired()
-                )
-            }
-            
-            if (playData.dash != null) {
-                val checkedPlayDataDash = requireNotNull(playData.dash)
-                // DASH 格式
-                val dash = checkedPlayDataDash.let { source ->
+            val playbackSpeed = exoPlayer?.playbackParameters?.speed ?: 1.0f
+            val (audioSelection, dash, video) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                val resolvedAudioSelection = playData.dash?.let { dashSource ->
+                    resolveAudioStreamSelection(
+                        dash = dashSource,
+                        requestedAudioQuality = requestedAudioQuality,
+                        playbackSpeed = playbackSpeed,
+                        isDolbyAudioSupported = MediaUtils.isDolbyAtmosAudioSupported(),
+                        isDolbyAudioSoftwareDecoded = MediaUtils.isDolbySoftwareAudioDecoderRequired()
+                    )
+                }
+                val filteredDash = playData.dash?.let { source ->
                     source.copy(video = com.android.purebilibili.core.util.VideoTrackCapabilities.filterForPlayback(
                         checkNotNull(NetworkModule.appContext), source.video,
                     ))
                 }
-                val targetQuality = if (requestedQn >= 127) {
-                    dash.video.map { it.id }.filter { quality ->
-                        when (quality) {
-                            126 -> MediaUtils.isDolbyVisionSupported(NetworkModule.appContext)
-                            125, 129 -> MediaUtils.isHdrSupported(NetworkModule.appContext)
-                            else -> true
-                        }
-                    }.maxOrNull() ?: playData.quality
-                } else {
-                    requestedQn
+                val selectedVideo = filteredDash?.let { dashSource ->
+                    val targetQuality = if (requestedQn >= 127) {
+                        dashSource.video.map { it.id }.filter { quality ->
+                            when (quality) {
+                                126 -> MediaUtils.isDolbyVisionSupported(NetworkModule.appContext)
+                                125, 129 -> MediaUtils.isHdrSupported(NetworkModule.appContext)
+                                else -> true
+                            }
+                        }.maxOrNull() ?: playData.quality
+                    } else {
+                        requestedQn
+                    }
+                    //  设备支持 HEVC 时优先 hev1（HDR/杜比视界轨道基本为 HEVC），否则回退 avc1 保证可解码
+                    dashSource.getBestVideo(
+                        targetQuality,
+                        preferCodec = resolveBangumiPreferredCodec(isCourse),
+                        isHevcSupported = MediaUtils.isHevcSupportedForPlayback(NetworkModule.appContext),
+                        isAv1Supported = MediaUtils.isAv1SupportedForPlayback(NetworkModule.appContext),
+                        isDolbyVisionSupported = MediaUtils.isDolbyVisionSupported(NetworkModule.appContext),
+                    )
                 }
-                //  设备支持 HEVC 时优先 hev1（HDR/杜比视界轨道基本为 HEVC），否则回退 avc1 保证可解码
-                val video = dash.getBestVideo(
-                    targetQuality,
-                    preferCodec = resolveBangumiPreferredCodec(isCourse),
-                    isHevcSupported = MediaUtils.isHevcSupportedForPlayback(NetworkModule.appContext),
-                    isAv1Supported = MediaUtils.isAv1SupportedForPlayback(NetworkModule.appContext),
-                    isDolbyVisionSupported = MediaUtils.isDolbyVisionSupported(NetworkModule.appContext),
-                )
+                Triple(resolvedAudioSelection, filteredDash, selectedVideo)
+            }
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            if (!acceptsFollowSession(followSession)) return
+            
+            if (dash != null) {
                 selectedQuality = video?.id ?: playData.quality
                 val audio = audioSelection?.selected?.track
                 
@@ -1441,24 +1447,23 @@ class BangumiPlayerViewModel : BasePlayerViewModel() {
                 val audioUrl: String?
                 val dashManifest: String?
                 val durlSegmentUrls: List<String>
-                val dash = playData.dash?.let { source ->
-                    source.copy(video = com.android.purebilibili.core.util.VideoTrackCapabilities.filterForPlayback(
-                        checkNotNull(NetworkModule.appContext), source.video,
-                    ))
-                }
-                val audioSelection = dash?.let {
-                    resolveAudioStreamSelection(
-                        dash = it,
-                        requestedAudioQuality = currentState.requestedAudioQuality,
-                        playbackSpeed = exoPlayer?.playbackParameters?.speed ?: 1.0f,
-                        isDolbyAudioSupported = MediaUtils.isDolbyAtmosAudioSupported(),
-                        isDolbyAudioSoftwareDecoded = MediaUtils.isDolbySoftwareAudioDecoderRequired()
-                    )
-                }
-                
-                if (dash != null) {
-                    //  设备支持 HEVC 时优先 hev1（HDR/杜比视界轨道基本为 HEVC），否则回退 avc1 保证可解码
-                    val video = dash.getBestVideo(
+                val playbackSpeed = exoPlayer?.playbackParameters?.speed ?: 1.0f
+                val (dash, audioSelection, video) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    val filteredDash = playData.dash?.let { source ->
+                        source.copy(video = com.android.purebilibili.core.util.VideoTrackCapabilities.filterForPlayback(
+                            checkNotNull(NetworkModule.appContext), source.video,
+                        ))
+                    }
+                    val resolvedAudioSelection = filteredDash?.let {
+                        resolveAudioStreamSelection(
+                            dash = it,
+                            requestedAudioQuality = currentState.requestedAudioQuality,
+                            playbackSpeed = playbackSpeed,
+                            isDolbyAudioSupported = MediaUtils.isDolbyAtmosAudioSupported(),
+                            isDolbyAudioSoftwareDecoded = MediaUtils.isDolbySoftwareAudioDecoderRequired()
+                        )
+                    }
+                    val selectedVideo = filteredDash?.getBestVideo(
                         qualityId,
                         preferCodec = resolveBangumiPreferredCodec(isCourse),
                         isHevcSupported = MediaUtils.isHevcSupportedForPlayback(NetworkModule.appContext),
@@ -1466,6 +1471,12 @@ class BangumiPlayerViewModel : BasePlayerViewModel() {
                         isDolbyVisionSupported = MediaUtils.isDolbyVisionSupported(NetworkModule.appContext),
                         isDolbyVisionCodecSupported = MediaUtils.dolbyVisionCodecPredicate(NetworkModule.appContext),
                     )
+                    Triple(filteredDash, resolvedAudioSelection, selectedVideo)
+                }
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                if (!acceptsFollowSession(followSession)) return@launch
+                
+                if (dash != null) {
                     val audio = audioSelection?.selected?.track
                     val resolvedCdn = resolveBangumiCdnUrls(
                         video = video,

@@ -333,10 +333,12 @@ class LiveRoomLayoutPolicyTest {
     @Test
     fun `header audience avatar count and quick chips adapt to layout and font scale`() {
         assertEquals(0, resolveLiveHeaderAudienceAvatarCount(widthDp = 420f, fontScale = 1f, inSplitSidebar = true))
-        assertEquals(0, resolveLiveHeaderAudienceAvatarCount(widthDp = 320f, fontScale = 1f, inSplitSidebar = false))
-        assertEquals(2, resolveLiveHeaderAudienceAvatarCount(widthDp = 360f, fontScale = 1f, inSplitSidebar = false))
+        assertEquals(0, resolveLiveHeaderAudienceAvatarCount(widthDp = 240f, fontScale = 1f, inSplitSidebar = false))
+        assertEquals(2, resolveLiveHeaderAudienceAvatarCount(widthDp = 290f, fontScale = 1f, inSplitSidebar = false))
+        assertEquals(3, resolveLiveHeaderAudienceAvatarCount(widthDp = 360f, fontScale = 1f, inSplitSidebar = false))
         assertEquals(3, resolveLiveHeaderAudienceAvatarCount(widthDp = 412f, fontScale = 1f, inSplitSidebar = false))
-        assertEquals(0, resolveLiveHeaderAudienceAvatarCount(widthDp = 412f, fontScale = 1.3f, inSplitSidebar = false))
+        assertEquals(2, resolveLiveHeaderAudienceAvatarCount(widthDp = 390f, fontScale = 1.3f, inSplitSidebar = false))
+        assertEquals(0, resolveLiveHeaderAudienceAvatarCount(widthDp = 320f, fontScale = 1.3f, inSplitSidebar = false))
 
         assertTrue(shouldShowLiveQuickChipsRow(LiveRoomLayoutMode.PortraitPanel, isFullscreen = false))
         assertTrue(shouldShowLiveQuickChipsRow(LiveRoomLayoutMode.PortraitVerticalOverlay, isFullscreen = false))
@@ -361,6 +363,13 @@ class LiveRoomLayoutPolicyTest {
         assertTrue(expandedW > compactW)
         assertTrue(expandedH > compactH)
         assertEquals(48f, collapsedH)
+    }
+
+    @Test
+    fun `system notices and super chats stay out of scrolling video danmaku`() {
+        assertTrue(shouldEmitLiveVideoDanmaku(LiveDanmakuItem(text = "好看")))
+        assertFalse(shouldEmitLiveVideoDanmaku(LiveDanmakuItem(text = "有弹幕被撤回", isSystem = true)))
+        assertFalse(shouldEmitLiveVideoDanmaku(LiveDanmakuItem(text = "醒目留言", isSuperChat = true)))
     }
 
     @Test

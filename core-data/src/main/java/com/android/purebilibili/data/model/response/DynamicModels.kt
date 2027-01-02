@@ -951,6 +951,9 @@ data class DynamicInteractionItem(
     val desc: DynamicDesc? = null,
     val uri: String = "",
     val extend_click_param: Map<String, String> = emptyMap(),
+    val comment_mid: Long = 0L,
+    val face: String = "",
+    val faces: List<DynamicFoldUser> = emptyList(),
 )
 
 @Serializable

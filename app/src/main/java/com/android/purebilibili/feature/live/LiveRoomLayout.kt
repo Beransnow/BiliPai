@@ -175,6 +175,11 @@ internal fun LiveRoomLayout(
                             )
                         }
                     }
+                    Box {
+                        if (split && !isFullscreen) {
+                            Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.10f)))
+                        }
+                    }
                 },
             ) { measurables, constraints ->
                 val width = constraints.maxWidth
@@ -240,6 +245,10 @@ internal fun LiveRoomLayout(
                 val footerPlaceable = if (showVerticalFooter) {
                     measurables[3].measure(Constraints.fixed(width, footerHeight))
                 } else null
+                val splitDividerWidthPx = if (split && !isFullscreen) 0.5.dp.roundToPx().coerceAtLeast(1) else 0
+                val splitDividerPlaceable = if (splitDividerWidthPx > 0) {
+                    measurables[6].measure(Constraints.fixed(splitDividerWidthPx, height))
+                } else null
                 layout(width, height) {
                     val playerY = when (mode) {
                         LiveRoomLayoutMode.PortraitPanel -> top
@@ -250,6 +259,7 @@ internal fun LiveRoomLayout(
                     playerPlaceable.place(splitLeft, playerY)
                     scrimPlaceable?.place(0, 0)
                     val chatX = if (split) splitLeft + playerWidth else 0
+                    splitDividerPlaceable?.place(chatX, 0)
                     headerPlaceable?.place(if (split) chatX else 0, 0)
                     if (superChatPlaceable != null) {
                         val superChatY = if (vertical) (chatY - superChatPlaceable.height).coerceAtLeast(top) else chatY

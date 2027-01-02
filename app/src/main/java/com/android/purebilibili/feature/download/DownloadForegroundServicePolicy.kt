@@ -23,3 +23,12 @@ internal fun resolveDownloadForegroundWorkTimeoutMs(sdkInt: Int): Long? {
         null
     }
 }
+
+internal fun resolveDownloadForegroundNotificationId(
+    key: String?,
+    fallbackKey: String = "download",
+): Int {
+    val normalizedKey = key?.takeIf { it.isNotBlank() } ?: fallbackKey
+    val positive = normalizedKey.hashCode() and 0x7FFFFFFF
+    return if (positive == 0) 1 else positive
+}

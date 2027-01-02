@@ -52,7 +52,10 @@ import com.android.purebilibili.core.ui.components.AppWindowActionMenu
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.PlayCircleOutline
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.PictureInPicture
 import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import com.android.purebilibili.feature.video.ui.components.LocalPlayerPipEntryAction
+import com.android.purebilibili.feature.video.ui.components.PlayerPipEntryAction
 import com.android.purebilibili.core.ui.rememberAppBackIcon
 import com.android.purebilibili.core.ui.rememberAppCommentIcon
 import com.android.purebilibili.core.ui.rememberAppPlayerChromeProfile
@@ -122,10 +125,14 @@ import com.android.purebilibili.R
 import androidx.compose.ui.res.stringResource
 
 private val LivePlayerTopScrimBrush = Brush.verticalGradient(
-    listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent)
+    0f to Color.Black.copy(alpha = 0.72f),
+    0.55f to Color.Black.copy(alpha = 0.28f),
+    1f to Color.Transparent,
 )
 private val LivePlayerBottomScrimBrush = Brush.verticalGradient(
-    listOf(Color.Transparent, Color.Black.copy(alpha = 0.6f))
+    0f to Color.Transparent,
+    0.38f to Color.Black.copy(alpha = 0.26f),
+    1f to Color.Black.copy(alpha = 0.78f),
 )
 
 @Composable
@@ -141,6 +148,8 @@ private fun LivePlayerIconButton(
     hapticScene: com.android.purebilibili.core.ui.AppHapticScene = com.android.purebilibili.core.ui.AppHapticScene.CONTROLS,
     modifier: Modifier = Modifier,
     glassShape: androidx.compose.ui.graphics.Shape = CircleShape,
+    floatingScrim: Boolean = false,
+    iconSize: Dp = 20.dp,
     iconContent: (@Composable (Color) -> Unit)? = null,
 ) {
     require(label.isNotBlank()) { "Live player icon button label must not be blank" }
@@ -151,7 +160,7 @@ private fun LivePlayerIconButton(
     }
     val glass = LocalPlayerControlGlassEnabled.current
     val touchTargetSize = visualSpec.playerButtonTouchTargetDp.dp
-    val visualSize = visualSpec.playerButtonVisualSizeDp.dp
+    val visualSize = if (floatingScrim) 36.dp else visualSpec.playerButtonVisualSizeDp.dp
     val haptic = rememberHapticFeedback(hapticScene)
 
     LivePlayerGlassDock(
@@ -161,7 +170,7 @@ private fun LivePlayerIconButton(
     ) {
         Box(
             modifier = Modifier
-                .then(if (glass) Modifier.size(PlayerGlassIconButtonSize) else Modifier.size(touchTargetSize))
+                .then(if (glass && !floatingScrim) Modifier.size(PlayerGlassIconButtonSize) else Modifier.size(touchTargetSize))
                 .appElasticPress(enabled = enabled && !glass, visualSize = visualSize)
                 .clickable(
                     enabled = enabled,
@@ -184,18 +193,24 @@ private fun LivePlayerIconButton(
             AppSurface(
                 shape = CircleShape,
                 // 未开启仍是可用操作，保持图标对比度；状态由底衬与语义区分。
-                color = if (enabled && stateDescription != null && selected) {
-                    LiveStatusPalette.MediaContent.copy(alpha = 0.16f)
-                } else Color.Transparent,
+                color = when {
+                    floatingScrim -> Color.Black.copy(alpha = 0.44f)
+                    enabled && stateDescription != null && selected -> LiveStatusPalette.MediaContent.copy(alpha = 0.18f)
+                    else -> Color.Transparent
+                },
                 modifier = Modifier
                     .size(visualSize)
+                    .then(
+                        if (floatingScrim) Modifier.border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                        else Modifier
+                    )
                     .alpha(if (enabled) 1f else 0.38f)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     val tint = LiveStatusPalette.MediaContent
                     if (iconContent != null) iconContent(tint) else AppIcon(
                         imageVector = requireNotNull(icon), contentDescription = null,
-                        tint = tint, modifier = Modifier.size(18.dp),
+                        tint = tint, modifier = Modifier.size(iconSize),
                     )
                 }
             }
@@ -245,6 +260,7 @@ fun LivePlayerControls(
     modifier: Modifier = Modifier,
     // 新增：弹幕开关
     isDanmakuEnabled: Boolean = true,
+    hasPersistentDanmakuToggle: Boolean = false,
     onToggleDanmaku: () -> Unit = {},
     onOpenDanmakuSettings: () -> Unit = {},
     danmakuSettingsSource: com.android.purebilibili.core.ui.components.AppGlassMenuSource? = null,
@@ -567,12 +583,8 @@ fun LivePlayerControls(
                                         LiveGestureZone.Brightness -> {
                                             // 左侧：亮度
                                             val windowAttr = activity?.window?.attributes?.screenBrightness ?: -1f
-                                            brightnessAccumulator = if (windowAttr >= 0) {
-                                                windowAttr.coerceIn(0f, 1f)
-                                            } else {
-                                                com.android.purebilibili.core.util.SystemBrightnessController
-                                                    .readSystemBrightnessFraction(context)
-                                            }
+                                            brightnessAccumulator = com.android.purebilibili.core.util.SystemBrightnessController
+                                                .readWindowOrSystemBrightnessFraction(context, windowAttr)
                                             lastAppliedBrightness = brightnessAccumulator
                                             gestureKind = GestureLevelKind.Brightness
                                             gesturePercent = brightnessAccumulator
@@ -635,7 +647,8 @@ fun LivePlayerControls(
                                                     .shouldApplyGestureBrightnessUpdate(targetBrightness, lastAppliedBrightness)
                                             ) {
                                                 val lp = activity?.window?.attributes
-                                                lp?.screenBrightness = targetBrightness
+                                                lp?.screenBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                                                    .sliderToWindowBrightness(targetBrightness)
                                                 activity?.window?.attributes = lp
                                                 lastAppliedBrightness = targetBrightness
                                             }
@@ -762,7 +775,7 @@ fun LivePlayerControls(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (!glass) Modifier.background(LivePlayerTopScrimBrush) else Modifier)
+                        .background(LivePlayerTopScrimBrush)
                         .then(if (applyTopSystemBarPadding) Modifier.statusBarsPadding() else Modifier)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -786,45 +799,57 @@ fun LivePlayerControls(
                                 modifier = Modifier.weight(1f, fill = false),
                                 color = Color.White,
                                 style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             if (isFullscreen && subtitle.rank.isNotBlank()) {
                                 AppText(
                                     subtitle.rank,
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.80f),
+                                    style = MaterialTheme.typography.labelSmall,
                                     maxLines = 1,
                                     softWrap = false,
                                 )
                             }
                         }
                         if (isFullscreen && subtitle.hasContent) {
+                            val subColor = Color.White.copy(alpha = 0.78f)
+                            val dotColor = Color.White.copy(alpha = 0.45f)
+                            val hasHost = subtitle.host.isNotBlank()
+                            val hasWatched = subtitle.watched.isNotBlank()
+                            val hasDuration = subtitle.duration.isNotBlank()
                             FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                if (subtitle.host.isNotBlank()) {
+                                if (hasHost) {
                                     AppText(
                                         subtitle.host,
-                                        color = Color.White,
+                                        color = subColor,
                                         style = MaterialTheme.typography.bodySmall,
                                     )
                                 }
-                                if (subtitle.watched.isNotBlank()) {
+                                if (hasHost && (hasWatched || hasDuration)) {
+                                    AppText("·", color = dotColor, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (hasWatched) {
                                     com.android.purebilibili.core.ui.components.AppAnimatedCounterText(
                                         text = subtitle.watched,
-                                        color = Color.White,
+                                        color = subColor,
                                         style = MaterialTheme.typography.bodySmall,
                                         identity = subtitle.host.ifBlank { "live_watched" },
                                         tabularFigures = true,
                                     )
                                 }
-                                if (subtitle.duration.isNotBlank()) {
+                                if (hasWatched && hasDuration) {
+                                    AppText("·", color = dotColor, style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (hasDuration) {
                                     AppText(
                                         subtitle.duration,
-                                        color = Color.White,
+                                        color = subColor,
                                         style = MaterialTheme.typography.bodySmall,
                                         maxLines = 1,
                                         softWrap = false,
@@ -851,8 +876,18 @@ fun LivePlayerControls(
                             Modifier.appGlassMenuSource(interactionWindowSource, onToggleInteractionWindow)
                         } else Modifier,
                     )
+                    val pipEntryAction = LocalPlayerPipEntryAction.current
+                    val pipButtonIcon = if (pipEntryAction == PlayerPipEntryAction.SystemPip) {
+                        Icons.Outlined.PictureInPicture
+                    } else {
+                        Icons.Outlined.PictureInPictureAlt
+                    }
+                    val pipButtonLabel = stringResource(
+                        if (pipEntryAction == PlayerPipEntryAction.SystemPip) R.string.w12_live_ctrl_pip
+                        else R.string.w9v_entry_mini_player
+                    )
                     if (!compactTop && showPipButton) LivePlayerIconButton(
-                        Icons.Outlined.PictureInPictureAlt, stringResource(R.string.w12_live_ctrl_pip), false, canEnterPip, onEnterPip,
+                        pipButtonIcon, pipButtonLabel, false, canEnterPip, onEnterPip,
                         stateDescription = if (isAudioOnly) stringResource(R.string.w12_live_ctrl_restore_video_first) else null,
                         glassShape = CircleShape,
                     )
@@ -869,7 +904,7 @@ fun LivePlayerControls(
                                 add(AppWindowAction(menuSendDm, onClick = onOpenSend))
                             }
                             if (compactTop && showPipButton) add(AppWindowAction(
-                                label = menuPip,
+                                label = pipButtonLabel,
                                 onClick = onEnterPip,
                                 enabled = canEnterPip,
                                 summary = if (isAudioOnly) menuRestoreVideoFirst else null,
@@ -900,7 +935,7 @@ fun LivePlayerControls(
                             add(AppWindowAction(menuPlayerVolume, onClick = onOpenVolume))
                             add(AppWindowAction(menuPlaybackPrefs, onClick = onOpenPlaybackPreferences))
                         }),
-                    ) { AppIcon(Icons.Outlined.Settings, stringResource(R.string.w12_live_ctrl_playback_settings), tint = Color.White, modifier = Modifier.size(18.dp)) }
+                    ) { AppIcon(Icons.Outlined.Settings, stringResource(R.string.w12_live_ctrl_playback_settings), tint = Color.White, modifier = Modifier.size(20.dp)) }
                 }
             }
         }
@@ -910,6 +945,7 @@ fun LivePlayerControls(
                 isPlaying = isPlaying,
                 isFullscreen = isFullscreen,
                 showTopBar = showTopBar,
+                hasPersistentDanmakuToggle = hasPersistentDanmakuToggle,
                 applyBottomSystemBarPadding = dock == null && applyBottomSystemBarPadding,
                 onPlayPause = onPlayPause,
                 onRefresh = onRefresh,
@@ -958,7 +994,7 @@ fun LivePlayerControls(
                             add(AppWindowAction(menuPlayerVolume, onClick = onOpenVolume))
                             add(AppWindowAction(menuPlaybackPrefs, onClick = onOpenPlaybackPreferences))
                         }),
-                    ) { AppIcon(Icons.Outlined.Settings, stringResource(R.string.w12_live_ctrl_playback_settings), tint = Color.White, modifier = Modifier.size(18.dp)) }
+                    ) { AppIcon(Icons.Outlined.Settings, stringResource(R.string.w12_live_ctrl_playback_settings), tint = Color.White, modifier = Modifier.size(20.dp)) }
                 }) else null,
             )
         }
@@ -972,21 +1008,49 @@ fun LivePlayerControls(
             ) { bottomControls() }
         }
         if (effectiveControlsVisible && showLockButton) {
-            LivePlayerIconButton(Icons.Outlined.LockOpen, stringResource(R.string.w12_live_ctrl_lock), false, true, { isLocked = true }, hapticType = HapticType.MEDIUM, hapticScene = com.android.purebilibili.core.ui.AppHapticScene.PLAYER_GESTURES, glassShape = CircleShape, modifier = Modifier.align(Alignment.CenterStart).padding(start = AppSpacingTokens.Small))
-            LivePlayerIconButton(Icons.Outlined.PhotoCamera, stringResource(R.string.w12_live_ctrl_screenshot), false, true, onCaptureScreenshot, glassShape = CircleShape, modifier = Modifier.align(Alignment.CenterEnd).padding(end = AppSpacingTokens.Small))
+            LivePlayerIconButton(
+                Icons.Outlined.LockOpen,
+                stringResource(R.string.w12_live_ctrl_lock),
+                false,
+                true,
+                { isLocked = true },
+                hapticType = HapticType.MEDIUM,
+                hapticScene = com.android.purebilibili.core.ui.AppHapticScene.PLAYER_GESTURES,
+                glassShape = CircleShape,
+                floatingScrim = true,
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = AppSpacingTokens.Large),
+            )
+            LivePlayerIconButton(
+                Icons.Outlined.PhotoCamera,
+                stringResource(R.string.w12_live_ctrl_screenshot),
+                false,
+                true,
+                onCaptureScreenshot,
+                glassShape = CircleShape,
+                floatingScrim = true,
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = AppSpacingTokens.Large),
+            )
         }
         val zoomed by remember(videoScale) { androidx.compose.runtime.derivedStateOf { videoScale() != 1f } }
         if (effectiveControlsVisible && zoomed) {
             LivePlayerGlassDock(
                 enabled = glass,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 56.dp),
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = if (showLockButton) 68.dp else 16.dp),
             ) {
+                val pillShape = AppShapes.container(ContainerLevel.Pill)
                 AppSurface(
                     onClick = { stateHaptic(HapticType.LIGHT); onResetScale() },
-                    shape = AppShapes.container(ContainerLevel.Pill),
-                    color = if (glass) Color.Transparent else palette.scrim.copy(alpha = 0.6f),
+                    shape = pillShape,
+                    color = palette.scrim.copy(alpha = 0.56f),
+                    modifier = Modifier.border(0.5.dp, Color.White.copy(alpha = 0.18f), pillShape),
                 ) {
-                    AppText(stringResource(R.string.w12_live_ctrl_reset_zoom), color = LiveStatusPalette.MediaContent, modifier = Modifier.padding(AppSpacingTokens.Small))
+                    AppText(
+                        stringResource(R.string.w12_live_ctrl_reset_zoom),
+                        color = LiveStatusPalette.MediaContent,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    )
                 }
             }
         }
@@ -1003,6 +1067,7 @@ fun LivePlayerControls(
                 icon = Icons.Outlined.Lock,
                 label = stringResource(R.string.w12_live_ctrl_unlock),
                 glassShape = CircleShape,
+                floatingScrim = true,
                 selected = true,
                 enabled = true,
                 hapticType = HapticType.MEDIUM,
@@ -1019,6 +1084,7 @@ private fun LiveBottomControls(
     isPlaying: Boolean,
     isFullscreen: Boolean,
     showTopBar: Boolean,
+    hasPersistentDanmakuToggle: Boolean,
     applyBottomSystemBarPadding: Boolean,
     onPlayPause: () -> Unit,
     onRefresh: () -> Unit,
@@ -1046,21 +1112,28 @@ private fun LiveBottomControls(
         val showDirectQuality = qualityOptions.isNotEmpty() &&
             shouldShowDirectLiveQualityAction(maxWidth.value, fontScale, isFullscreen)
         val showSendBar = shouldShowLandscapeSendDanmakuBar(maxWidth.value, fontScale, isFullscreen)
-        val collapseDmSettings = !twoRows && maxWidth < (410 * fontScale.coerceAtLeast(1f)).dp
+        // 竖屏窄窗底部输入栏已有常驻弹幕开关，视频底栏不重复放开关，改直接露出弹幕设置入口。
+        val showDanmakuToggleOnBar = isFullscreen || !compact || !hasPersistentDanmakuToggle
+        val collapseDmSettings = !twoRows && maxWidth < ((if (showDanmakuToggleOnBar) 410 else 330) * fontScale.coerceAtLeast(1f)).dp
         val collapseRefresh = !twoRows && maxWidth < (320 * fontScale.coerceAtLeast(1f)).dp
         val buttonSpacing = if (glass) 6.dp else 0.dp
         val bottomBarModifier = Modifier
             .fillMaxWidth()
-            .then(if (!glass && showTopBar) Modifier.background(LivePlayerBottomScrimBrush) else Modifier)
+            .then(if (showTopBar) Modifier.background(LivePlayerBottomScrimBrush) else Modifier)
             .then(if (applyBottomSystemBarPadding) Modifier.navigationBarsPadding() else Modifier)
-            .padding(horizontal = 14.dp, vertical = if (isFullscreen) 12.dp else 8.dp)
+            .padding(horizontal = 14.dp, vertical = if (isFullscreen) 10.dp else 6.dp)
         val playbackButtons: @Composable () -> Unit = {
-            LivePlayerIconButton(if (isPlaying) Icons.Outlined.Pause else playIcon, stringResource(if (isPlaying) R.string.w12_live_ctrl_pause else R.string.w12_live_ctrl_play), false, true, onPlayPause)
+            LivePlayerIconButton(
+                if (isPlaying) Icons.Outlined.Pause else playIcon,
+                stringResource(if (isPlaying) R.string.w12_live_ctrl_pause else R.string.w12_live_ctrl_play),
+                false, true, onPlayPause, iconSize = 22.dp,
+            )
             if (!collapseRefresh) LivePlayerIconButton(refreshIcon, stringResource(R.string.w12_refresh), false, true, onRefresh)
         }
         val danmakuButtons: @Composable () -> Unit = {
             LivePlayerDanmakuControls(
                 enabled = isDanmakuEnabled,
+                showToggle = showDanmakuToggleOnBar,
                 showSettings = isFullscreen || !collapseDmSettings,
                 onToggle = onToggleDanmaku,
                 onOpenSettings = onOpenDanmakuSettings,
@@ -1071,7 +1144,7 @@ private fun LiveBottomControls(
             LivePlayerIconButton(
                 if (isFullscreen) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
                 stringResource(if (isFullscreen) R.string.w12_live_ctrl_exit_fullscreen else R.string.w12_live_ctrl_fullscreen),
-                false, true, onToggleFullscreen,
+                false, true, onToggleFullscreen, iconSize = 22.dp,
             )
         }
         val qualityMenu: @Composable () -> Unit = {
@@ -1088,6 +1161,7 @@ private fun LiveBottomControls(
                         currentQualityDesc,
                         color = Color.White,
                         style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 10.dp),
                         overflow = TextOverflow.Ellipsis,
@@ -1108,6 +1182,7 @@ private fun LiveBottomControls(
                     videoFitDesc,
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 10.dp),
                     overflow = TextOverflow.Ellipsis,
@@ -1197,7 +1272,7 @@ private fun LiveBottomControls(
                                     add(AppWindowAction(actQuality, children = qualityOptions))
                                 }
                             }),
-                        ) { AppIcon(Icons.Outlined.Tune, stringResource(R.string.w12_live_ctrl_player_tools), tint = Color.White, modifier = Modifier.size(18.dp)) }
+                        ) { AppIcon(Icons.Outlined.Tune, stringResource(R.string.w12_live_ctrl_player_tools), tint = Color.White, modifier = Modifier.size(20.dp)) }
                     }
                 }
                 fullscreenButton()
@@ -1218,31 +1293,29 @@ private fun LiveLandscapeSendDanmakuPill(
         LivePlayerGlassDock(
             enabled = glass,
             shape = pillShape,
-            modifier = Modifier.fillMaxWidth().widthIn(max = 260.dp),
+            modifier = Modifier.fillMaxWidth().widthIn(max = 280.dp),
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (glass) PlayerGlassIconButtonSize else 48.dp)
+                    .height(if (glass) 36.dp else 48.dp)
                     .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
-                    .padding(vertical = if (glass) 0.dp else 7.dp),
+                    .padding(vertical = if (glass) 0.dp else 6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(
-                            if (glass) Modifier
-                            else Modifier.background(Color.White.copy(alpha = 0.16f), pillShape)
-                        )
+                        .background(Color.White.copy(alpha = 0.16f), pillShape)
+                        .border(0.5.dp, Color.White.copy(alpha = 0.18f), pillShape)
                         .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    PiliPlusDanmakuSendIcon(tint = Color.White.copy(alpha = 0.85f), size = 16.dp)
+                    PiliPlusDanmakuSendIcon(tint = Color.White.copy(alpha = 0.88f), size = 16.dp)
                     AppText(
                         text = label,
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = Color.White.copy(alpha = 0.82f),
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -1304,12 +1377,14 @@ private fun LivePlayerGlassDock(
 @Composable
 private fun LivePlayerDanmakuControls(
     enabled: Boolean,
+    showToggle: Boolean = true,
     showSettings: Boolean,
     onToggle: () -> Unit,
     onOpenSettings: () -> Unit,
     source: com.android.purebilibili.core.ui.components.AppGlassMenuSource? = null,
     modifier: Modifier = Modifier,
 ) {
+    if (!showToggle && !showSettings) return
     val glass = LocalPlayerControlGlassEnabled.current
     val playerChromeProfile = rememberAppPlayerChromeProfile()
     val nativeSize = remember(playerChromeProfile.tabPresentation) {
@@ -1321,15 +1396,17 @@ private fun LivePlayerDanmakuControls(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (glass) 4.dp else 0.dp),
     ) {
-        LivePlayerGlassDock(enabled = glass, shape = CircleShape) {
-            NativeDanmakuToggleButton(
-                enabled = enabled,
-                onToggle = onToggle,
-                activeTint = AppContentColors.selectionAccent(glass),
-                inactiveTint = Color.White.copy(alpha = 0.74f),
-                modifier = buttonModifier,
-                iconSize = 22.dp,
-            )
+        if (showToggle) {
+            LivePlayerGlassDock(enabled = glass, shape = CircleShape) {
+                NativeDanmakuToggleButton(
+                    enabled = enabled,
+                    onToggle = onToggle,
+                    activeTint = AppContentColors.selectionAccent(glass),
+                    inactiveTint = Color.White.copy(alpha = 0.74f),
+                    modifier = buttonModifier,
+                    iconSize = 22.dp,
+                )
+            }
         }
         if (showSettings) {
             LivePlayerGlassDock(

@@ -346,7 +346,7 @@ internal fun ProfileDashboardModule.displayTitle(): String = when (this) {
 internal fun ProfileQuickShortcut.displayTitle(): String = when (this) {
     ProfileQuickShortcut.OFFLINE_CACHE -> stringResource(R.string.drawer_offline_cache)
     ProfileQuickShortcut.HISTORY -> stringResource(R.string.bottom_nav_history)
-    ProfileQuickShortcut.SUBSCRIPTIONS -> stringResource(R.string.bottom_nav_subscriptions)
+    ProfileQuickShortcut.SUBSCRIPTIONS -> stringResource(R.string.bottom_nav_favorite)
     ProfileQuickShortcut.WATCH_LATER -> stringResource(R.string.bottom_nav_watch_later_desc)
 }
 

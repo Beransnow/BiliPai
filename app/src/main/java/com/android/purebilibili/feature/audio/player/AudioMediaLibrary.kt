@@ -14,13 +14,13 @@ import kotlinx.coroutines.flow.first
 
 /** 系统媒体目录只暴露内容身份；播放地址由音频服务按当前账号重新获取。 */
 internal class AudioMediaLibrary(private val context: Context) {
-    suspend fun saved(): BackgroundAudioSnapshot? {
-        if (SystemMediaPreferences.libraryProtected(context)) return null
+    suspend fun saved(): BackgroundAudioSnapshot? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (SystemMediaPreferences.libraryProtected(context)) return@withContext null
         TokenManager.refreshServiceSession(context)
         val prefs = MultiProcessPreferences.get(context, "background_audio").data.first()
         val raw = prefs[stringPreferencesKey("library_snapshot")] ?: prefs[stringPreferencesKey("snapshot")]
-            ?: return null
-        return backgroundAudioJson.decodeFromString(BackgroundAudioSnapshot.serializer(), raw)
+            ?: return@withContext null
+        backgroundAudioJson.decodeFromString(BackgroundAudioSnapshot.serializer(), raw)
             .takeIf { it.accountMid == TokenManager.midCache }
     }
 

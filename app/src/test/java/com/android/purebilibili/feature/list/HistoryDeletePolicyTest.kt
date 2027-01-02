@@ -290,4 +290,40 @@ class HistoryDeletePolicyTest {
         )
     }
 
+    @Test
+    fun `surface finalize only triggers when host entry is covered, inactive, or paused`() {
+        assertEquals(
+            false,
+            shouldFinalizeHistoryDeleteSessionForSurface(
+                entryVisible = true,
+                pageAllowed = true,
+                resumed = true,
+            ),
+        )
+        assertEquals(
+            true,
+            shouldFinalizeHistoryDeleteSessionForSurface(
+                entryVisible = false,
+                pageAllowed = true,
+                resumed = true,
+            ),
+        )
+        assertEquals(
+            true,
+            shouldFinalizeHistoryDeleteSessionForSurface(
+                entryVisible = true,
+                pageAllowed = false,
+                resumed = true,
+            ),
+        )
+        assertEquals(
+            true,
+            shouldFinalizeHistoryDeleteSessionForSurface(
+                entryVisible = true,
+                pageAllowed = true,
+                resumed = false,
+            ),
+        )
+    }
+
 }

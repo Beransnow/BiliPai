@@ -1,6 +1,8 @@
 package com.android.purebilibili.feature.live.components
 
 import com.android.purebilibili.app.StatusBarScrollableContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -9,9 +11,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import com.android.purebilibili.core.ui.components.appVerticalScroll as verticalScroll
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -140,8 +146,8 @@ internal fun rememberLiveRoomMedalControl(
         if (current.displayed == null && !current.hasRoomMedal) return@medalButton
         Box(
             modifier = Modifier
-                .widthIn(min = 48.dp, max = 82.dp)
-                .height(48.dp)
+                .widthIn(min = 44.dp, max = 82.dp)
+                .heightIn(min = 36.dp)
                 .clickable(onClickLabel = stringResource(R.string.w12_live_my_medals)) { panelVisible = true },
             contentAlignment = Alignment.Center,
         ) {
@@ -149,7 +155,22 @@ internal fun rememberLiveRoomMedalControl(
             if (medal != null) {
                 LiveMedalBadge(medal)
             } else {
-                AppText(stringResource(R.string.w12_live_medal_not_worn), style = MaterialTheme.typography.labelSmall, color = AppContentColors.secondaryText())
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AppText(
+                        stringResource(R.string.w12_live_medal_not_worn),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
     }

@@ -55,7 +55,7 @@ class DynamicCommentPreviewRepositoryTest {
     @Test
     fun replacesTheWholeOfficialSummaryRatherThanAttachingItsIdToWebText() = runTest {
         val input = card()
-        val output = enrichDynamicCommentPreviews(listOf(input)) { _, _ -> mapOf("100" to official(100, 701, "另一条官方摘要")) }.single()
+        val output = enrichDynamicCommentPreviews(listOf(input), loadSpace = { _, _ -> mapOf("100" to official(100, 701, "另一条官方摘要")) }).single()
         assertEquals("另一条官方摘要", output.modules.module_interaction!!.items.first().desc!!.text)
         assertEquals(701L, root(output))
         assertSame(input.modules.module_dynamic, output.modules.module_dynamic)
@@ -66,10 +66,10 @@ class DynamicCommentPreviewRepositoryTest {
     @Test
     fun aPageBatchesSameAuthorCardsButKeepsTheirOriginalOrderAndSeparateFloors() = runTest {
         val queries = mutableListOf<Pair<Long, String>>()
-        val output = enrichDynamicCommentPreviews(listOf(card(90), card(100))) { host, cursor ->
+        val output = enrichDynamicCommentPreviews(listOf(card(90), card(100)), loadSpace = { host, cursor ->
             queries += host to cursor
             mapOf("100" to official(100, 701), "90" to official(90, 702))
-        }
+        })
         assertEquals(listOf("90", "100"), output.map { it.id_str })
         assertEquals(listOf(702L, 701L), output.map(::root))
         assertEquals(listOf(9L to "101"), queries)
@@ -78,11 +78,11 @@ class DynamicCommentPreviewRepositoryTest {
     @Test
     fun seeksAnOlderRequestedCardDirectlyInsteadOfScanningEveryHistoryPage() = runTest {
         val queries = mutableListOf<String>()
-        val output = enrichDynamicCommentPreviews(listOf(card(100), card(50))) { _, cursor ->
+        val output = enrichDynamicCommentPreviews(listOf(card(100), card(50)), loadSpace = { _, cursor ->
             queries += cursor
             if (cursor == "101") mapOf("100" to official(100, 701))
             else mapOf("50" to official(50, 702))
-        }
+        })
         assertEquals(listOf(701L, 702L), output.map(::root))
         assertEquals(listOf("101", "51"), queries)
     }
@@ -90,10 +90,10 @@ class DynamicCommentPreviewRepositoryTest {
     @Test
     fun wrongDynamicIdentityCannotDonateFloorIdsAndMissingCardsDoNotLoop() = runTest {
         var calls = 0
-        val output = enrichDynamicCommentPreviews(listOf(card())) { _, _ ->
+        val output = enrichDynamicCommentPreviews(listOf(card()), loadSpace = { _, _ ->
             calls++
             mapOf("100" to official(999, 701), "1" to official(1, 702))
-        }.single()
+        }).single()
         assertEquals(listOf(like), output.modules.module_interaction!!.items)
         assertEquals("不能改写的动态正文", output.modules.module_dynamic!!.desc!!.text)
         assertEquals(1, calls)
@@ -101,16 +101,16 @@ class DynamicCommentPreviewRepositoryTest {
 
     @Test
     fun authoritativeNoSummaryDoesNotKeepTheOldUnlocatedWebComment() = runTest {
-        val output = enrichDynamicCommentPreviews(listOf(card())) { _, _ ->
+        val output = enrichDynamicCommentPreviews(listOf(card()), loadSpace = { _, _ ->
             mapOf("100" to AppDynamicCommentPreview("100", 888, 11, null))
-        }.single()
+        }).single()
         assertEquals(listOf(like), output.modules.module_interaction!!.items)
     }
 
     @Test
     fun failureRetainsKnownLocationsAndContentWithoutKeepingUnknownOrInventedFloors() = runTest {
         val input = card(comments = listOf(comment("已定位的摘要", 701), comment()))
-        val output = enrichDynamicCommentPreviews(listOf(input)) { _, _ -> throw IOException("offline") }.single()
+        val output = enrichDynamicCommentPreviews(listOf(input), loadSpace = { _, _ -> throw IOException("offline") }).single()
         assertEquals(listOf("已定位的摘要", "UP主觉得很赞"), output.modules.module_interaction!!.items.map { it.desc!!.text })
         assertEquals(701L, root(output))
         assertSame(input.modules.module_dynamic, output.modules.module_dynamic)
@@ -119,14 +119,14 @@ class DynamicCommentPreviewRepositoryTest {
     @Test
     fun cancellationDoesNotPublishPartialEnrichment() = runTest {
         assertFailsWith<CancellationException> {
-            enrichDynamicCommentPreviews(listOf(card())) { _, _ -> throw CancellationException("switched account") }
+            enrichDynamicCommentPreviews(listOf(card()), loadSpace = { _, _ -> throw CancellationException("switched account") })
         }
     }
 
     @Test
     fun enrichedServerSubjectOverridesADifferentWebSubjectForTheSameDynamic() = runTest {
         val input = card().copy(basic = DynamicBasic(comment_id_str = "100", comment_type = 17))
-        val output = enrichDynamicCommentPreviews(listOf(input)) { _, _ -> mapOf("100" to official(100, 701)) }.single()
+        val output = enrichDynamicCommentPreviews(listOf(input), loadSpace = { _, _ -> mapOf("100" to official(100, 701)) }).single()
         assertEquals(888L, resolveDynamicCommentTarget(output)!!.oid)
         assertEquals(11, resolveDynamicCommentTarget(output)!!.type)
         assertEquals(701L, root(output))
@@ -135,9 +135,9 @@ class DynamicCommentPreviewRepositoryTest {
     @Test
     fun nestedOriginalHasItsOwnAuthorLookupAndDoesNotBorrowTheRepostsFloor() = runTest {
         val repost = card(100, 9).copy(orig = card(90, 8))
-        val output = enrichDynamicCommentPreviews(listOf(repost)) { author, _ ->
+        val output = enrichDynamicCommentPreviews(listOf(repost), loadSpace = { author, _ ->
             if (author == 9L) mapOf("100" to official(100, 701)) else mapOf("90" to official(90, 702))
-        }.single()
+        }).single()
         assertEquals(701L, root(output))
         assertEquals(702L, root(output.orig!!))
     }
@@ -155,7 +155,7 @@ class DynamicCommentPreviewRepositoryTest {
     @Test
     fun alreadyLocatedCardsReuseTheSnapshotWithoutARequest() = runTest {
         val input = listOf(card(comments = listOf(comment("已定位", 701))))
-        val output = enrichDynamicCommentPreviews(input) { _, _ -> error("Located snapshots need no public lookup") }
+        val output = enrichDynamicCommentPreviews(input, loadSpace = { _, _ -> error("Located snapshots need no public lookup") })
         assertSame(input, output)
         assertEquals(701L, root(output.single()))
     }
@@ -169,7 +169,7 @@ class DynamicCommentPreviewRepositoryTest {
             modules = card().modules.copy(module_interaction = DynamicInteractionModule(listOf(comment("详情无ID摘要"), detailHint))),
         )
         val merged = restoreLocatedDynamicCommentPreviewMetadata(detail, seed)
-        val output = enrichDynamicCommentPreviews(listOf(merged)) { _, _ -> error("The seed already owns a valid floor") }.single()
+        val output = enrichDynamicCommentPreviews(listOf(merged), loadSpace = { _, _ -> error("The seed already owns a valid floor") }).single()
         assertEquals(listOf("原摘要", "详情点赞提示"), output.modules.module_interaction!!.items.map { it.desc!!.text })
         assertEquals(701L, root(output))
         assertEquals(11, resolveDynamicCommentTarget(output)!!.type)
@@ -182,13 +182,13 @@ class DynamicCommentPreviewRepositoryTest {
         var active = 0
         var maximum = 0
         val cards = (1L..6L).map { card(it * 100, it) }
-        val output = enrichDynamicCommentPreviews(cards) { author, _ ->
+        val output = enrichDynamicCommentPreviews(cards, loadSpace = { author, _ ->
             active++
             maximum = maxOf(maximum, active)
             delay(10)
             active--
             mapOf((author * 100).toString() to official(author * 100, 700 + author))
-        }
+        })
         assertTrue(maximum <= 4)
         assertEquals((1L..6L).map { 700 + it }, output.map(::root))
     }

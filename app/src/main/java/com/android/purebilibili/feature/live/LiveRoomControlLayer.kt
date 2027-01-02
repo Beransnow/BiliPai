@@ -177,6 +177,7 @@ internal fun BoxScope.LiveRoomPlayerControls(
             },
             // 弹幕开关
             isDanmakuEnabled = successState?.isDanmakuEnabled ?: true,
+            hasPersistentDanmakuToggle = !isFullscreen && liveLayoutMode != LiveRoomLayoutMode.LandscapeOverlay,
             onToggleDanmaku = { toggleLiveDanmaku() },
             onOpenDanmakuSettings = { panels.showDanmakuSettingsDialog = true },
             danmakuSettingsSource = liveDanmakuSettingsSource,

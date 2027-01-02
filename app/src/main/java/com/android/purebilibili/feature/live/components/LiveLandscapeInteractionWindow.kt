@@ -1,9 +1,11 @@
 package com.android.purebilibili.feature.live.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -12,6 +14,9 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -185,7 +190,11 @@ internal fun LiveLandscapeInteractionWindow(
                 content = content,
             )
         }
-        Box(panelModifier.background(AppSurfaceTokens.surfaceContainer().copy(alpha = effectiveAlpha))) { body() }
+        Box(
+            panelModifier
+                .background(AppSurfaceTokens.surfaceContainer().copy(alpha = effectiveAlpha))
+                .border(0.5.dp, Color.White.copy(alpha = 0.14f), shape),
+        ) { body() }
     }
 }
 
@@ -209,8 +218,11 @@ private fun LiveInteractionWindowBody(
     val alphaPercent = (windowAlpha * 100f).roundToInt()
     val alphaStateText = stringResource(R.string.w12_live_interact_win_alpha_state_fmt, alphaPercent)
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
+        Row(
+            Modifier.fillMaxWidth().height(48.dp).padding(end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
                 modifier = Modifier.weight(1f).fillMaxHeight()
                     .pointerInput(Unit) {
                         detectTapGestures(onDoubleTap = { latestResetPosition() })
@@ -220,9 +232,25 @@ private fun LiveInteractionWindowBody(
                             change.consume()
                             latestDrag(amount)
                         }
-                    }.padding(start = 14.dp),
-                contentAlignment = Alignment.CenterStart,
-            ) { AppText(stringResource(R.string.w12_live_danmaku_interact), color = AppContentColors.primaryText(), maxLines = 1) }
+                    }.padding(start = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .height(14.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.30f)),
+                )
+                AppText(
+                    stringResource(R.string.w12_live_danmaku_interact),
+                    color = AppContentColors.primaryText(),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
             if (!collapsed) headerAction()
             AppIconButton(
                 onClick = onCycleAlpha,
@@ -254,6 +282,9 @@ private fun LiveInteractionWindowBody(
                 AppIcon(Icons.Outlined.Close, contentDescription = stringResource(R.string.w12_live_close_interact_win))
             }
         }
-        if (!collapsed) Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+        if (!collapsed) {
+            Box(Modifier.fillMaxWidth().height(0.5.dp).background(Color.White.copy(alpha = 0.10f)))
+            Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+        }
     }
 }

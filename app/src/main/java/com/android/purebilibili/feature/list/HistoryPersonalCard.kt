@@ -10,9 +10,19 @@ import com.android.purebilibili.feature.personal.rememberPersonalCardVideoTransi
 import coil3.request.crossfade
 
 import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import com.android.purebilibili.core.ui.components.appActionWithFeedback
 import com.android.purebilibili.core.ui.components.appCombinedClickable
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import com.android.purebilibili.core.ui.LocalSystemReduceMotion
+import com.android.purebilibili.core.ui.motion.AppMotionTokens
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -396,16 +406,45 @@ internal fun HistoryPersonalCard(
         return
     }
 
+    val reduceMotion = LocalSystemReduceMotion.current
+    val accentColor = AppContentColors.accent()
+    val selectionScale = animateFloatAsState(
+        targetValue = if (selected && !reduceMotion) 0.975f else 1f,
+        animationSpec = if (reduceMotion) snap() else AppMotionTokens.spatialStandardSpec(),
+        label = "historyRowSelectionScale",
+    )
+    val selectionBorderColor = animateColorAsState(
+        targetValue = if (selected) accentColor.copy(alpha = 0.85f) else Color.Transparent,
+        animationSpec = if (reduceMotion) snap() else AppMotionTokens.standardSpec(),
+        label = "historyRowSelectionBorder",
+    )
+
     HorizontalVideoCardFrame(
         fillInfoHeight = true,
         modifier = modifier
             .fillMaxWidth()
             .then(contentContainer?.modifier ?: transition.shellModifier)
+            .graphicsLayer {
+                val s = selectionScale.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(coverShape)
             .then(transition.nativeCardSnapshot.modifier)
             .wallpaperAwareMediaCardBackground(AppSurfaceTokens.cardContainer(), coverShape)
+            .drawWithContent {
+                drawContent()
+                val borderColor = selectionBorderColor.value
+                if (borderColor.alpha > 0f) {
+                    drawOutline(
+                        outline = coverShape.createOutline(size, layoutDirection, this),
+                        color = borderColor,
+                        style = Stroke(width = 2.dp.toPx()),
+                    )
+                }
+            }
             .appCombinedClickable(
-                onClick = triggerClick,
+                onClick = appActionWithFeedback(triggerClick),
                 onLongClick = onLongClick,
             )
             .then(transition.bounds.cardModifier),

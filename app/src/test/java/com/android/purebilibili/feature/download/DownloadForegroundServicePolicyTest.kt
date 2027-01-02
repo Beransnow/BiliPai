@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class DownloadForegroundServicePolicyTest {
 
@@ -32,5 +33,20 @@ class DownloadForegroundServicePolicyTest {
     @Test
     fun resolveDownloadForegroundWorkTimeoutMs_returnsNullBelowAndroid15() {
         assertNull(resolveDownloadForegroundWorkTimeoutMs(sdkInt = 34))
+    }
+
+    @Test
+    fun resolveDownloadForegroundNotificationId_alwaysReturnsPositiveNonZeroStableId() {
+        val appUpdateId = resolveDownloadForegroundNotificationId("app_update_download", "app_update_download")
+        assertTrue(appUpdateId > 0)
+        assertEquals(appUpdateId, resolveDownloadForegroundNotificationId("app_update_download", "app_update_download"))
+
+        val fallbackId = resolveDownloadForegroundNotificationId(null)
+        assertTrue(fallbackId > 0)
+        assertEquals(fallbackId, resolveDownloadForegroundNotificationId("   "))
+
+        // "pollinating sandboxes" has hashCode() == 0 in Java/Kotlin
+        assertEquals(0, "pollinating sandboxes".hashCode())
+        assertTrue(resolveDownloadForegroundNotificationId("pollinating sandboxes") > 0)
     }
 }

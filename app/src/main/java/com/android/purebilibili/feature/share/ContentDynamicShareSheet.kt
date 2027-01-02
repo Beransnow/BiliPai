@@ -1,10 +1,20 @@
 package com.android.purebilibili.feature.share
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import com.android.purebilibili.core.ui.components.appVerticalScroll as verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -14,24 +24,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.android.purebilibili.feature.video.viewmodel.CommentMention
-import com.android.purebilibili.feature.video.viewmodel.editCommentMentions
+import com.android.purebilibili.R
 import com.android.purebilibili.core.network.DynamicRepostContentItem
 import com.android.purebilibili.core.network.NetworkModule
 import com.android.purebilibili.core.store.TokenManager
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.AppModalBottomSheet
 import com.android.purebilibili.core.ui.AppModalPresentation
+import com.android.purebilibili.core.ui.LocalComponentMotionEnabled
+import com.android.purebilibili.core.ui.LocalSystemReduceMotion
 import com.android.purebilibili.core.ui.components.*
+import com.android.purebilibili.core.ui.components.appVerticalScroll as verticalScroll
+import com.android.purebilibili.core.ui.motion.AppMotionTokens
+import com.android.purebilibili.data.model.response.DynamicCreateTopic
 import com.android.purebilibili.data.repository.CommentRepository
 import com.android.purebilibili.data.repository.VideoDynamicShareRepository
+import com.android.purebilibili.feature.video.viewmodel.CommentMention
+import com.android.purebilibili.feature.video.viewmodel.editCommentMentions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import com.android.purebilibili.R
-import androidx.compose.ui.res.stringResource
 
 internal fun buildShareRichContents(text: String, mentions: List<CommentMention>): List<DynamicRepostContentItem> =
     buildList {
@@ -56,7 +75,41 @@ internal fun List<DynamicRepostContentItem>.commentMentionIds(): Map<String, Lon
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ContentDynamicShareSheet(payload: ContentSharePayload, onDismiss: () -> Unit, modifier: Modifier = Modifier, presentationOverride: com.android.purebilibili.core.ui.AppModalPresentation? = null, onSuccess: () -> Unit = {}) {
+internal fun ContentDynamicShareSheet(
+    payload: ContentSharePayload,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    presentationOverride: AppModalPresentation? = null,
+    onSuccess: () -> Unit = {},
+) {
+    var busy by remember(payload.key) { mutableStateOf(false) }
+    val isSideSheet = presentationOverride == AppModalPresentation.SideSheet
+    AppModalBottomSheet(
+        modifier = modifier,
+        presentationOverride = presentationOverride,
+        dragHandle = if (isSideSheet) null else ({ BottomSheetDefaults.DragHandle() }),
+        onDismissRequest = { if (!busy) onDismiss() },
+    ) {
+        ContentDynamicShareContent(
+            payload = payload,
+            isSideSheet = isSideSheet,
+            onDismiss = onDismiss,
+            onBack = null,
+            onBusyChange = { busy = it },
+            onSuccess = onSuccess,
+        )
+    }
+}
+
+@Composable
+internal fun ContentDynamicShareContent(
+    payload: ContentSharePayload,
+    isSideSheet: Boolean,
+    onDismiss: () -> Unit,
+    onBack: (() -> Unit)? = null,
+    onBusyChange: (Boolean) -> Unit = {},
+    onSuccess: () -> Unit = {},
+) {
     val shareAccount = remember(payload.key) { TokenManager.accountIdentity.value }
     var text by remember(payload.key) { mutableStateOf("") }
     var mentions by remember(payload.key) { mutableStateOf<List<CommentMention>>(emptyList()) }
@@ -64,90 +117,118 @@ internal fun ContentDynamicShareSheet(payload: ContentSharePayload, onDismiss: (
     var posting by remember(payload.key) { mutableStateOf(false) }
     var published by remember(payload.key) { mutableStateOf(false) }
     var error by remember(payload.key) { mutableStateOf<String?>(null) }
-    var selectedTopic by remember(payload.key) { mutableStateOf<com.android.purebilibili.data.model.response.DynamicCreateTopic?>(null) }
+    var selectedTopic by remember(payload.key) { mutableStateOf<DynamicCreateTopic?>(null) }
     val scope = rememberCoroutineScope()
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val bulletinController = LocalAppBulletinController.current
-    val isSideSheet = presentationOverride == AppModalPresentation.SideSheet
-    AppModalBottomSheet(
-        modifier = modifier,
-        presentationOverride = presentationOverride,
-        dragHandle = if (isSideSheet) null else ({ BottomSheetDefaults.DragHandle() }),
-        onDismissRequest = { if (!posting) onDismiss() },
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .then(if (isSideSheet) {
+    val reducedMotion = LocalSystemReduceMotion.current || !LocalComponentMotionEnabled.current
+
+    LaunchedEffect(posting) { onBusyChange(posting) }
+    DisposableEffect(Unit) { onDispose { onBusyChange(false) } }
+
+    val counterColor by animateColorAsState(
+        targetValue = if (text.length >= 1800) MaterialTheme.colorScheme.error else AppContentColors.secondaryText(),
+        animationSpec = AppMotionTokens.effectsSpec(),
+        label = "dynamicShareCharCounterColor",
+    )
+    val spatialSpec = AppMotionTokens.spatialStandardSpec<IntSize>()
+    val effectsSpec = AppMotionTokens.effectsSpec<Float>()
+
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (isSideSheet) {
                     Modifier.fillMaxHeight()
                 } else {
                     Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp)
-                })
-                .imePadding(),
+                },
+            )
+            .imePadding(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (onBack != null) 12.dp else 20.dp)
+                .padding(top = if (isSideSheet) 12.dp else 2.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (onBack != null) {
+                AppIconButton(onClick = { if (!posting) onBack() }, enabled = !posting) {
+                    AppIcon(
+                        imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                        contentDescription = stringResource(R.string.w15_cancel),
+                    )
+                }
+            }
+            AppText(
+                text = stringResource(R.string.w15_shr_to_dynamic),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+            )
+            AppText(
+                text = "${text.length}/2000",
+                style = MaterialTheme.typography.labelSmall,
+                color = counterColor,
+                modifier = Modifier.padding(end = if (onBack != null) 8.dp else 0.dp),
+            )
+        }
+        Column(
+            Modifier
+                .weight(1f, fill = isSideSheet)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(top = if (isSideSheet) 12.dp else 2.dp, bottom = 10.dp),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .padding(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AppText(
-                    text = stringResource(R.string.w15_shr_to_dynamic),
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                )
-                AppText(
-                    text = "${text.length}/2000",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = AppContentColors.secondaryText(),
-                )
-            }
-            Column(
-                Modifier
-                    .weight(1f, fill = isSideSheet)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (payload.cover.isNotBlank()) {
-                        PageAwareAsyncImage(
-                            model = payload.cover,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(width = 76.dp, height = 48.dp)
-                                .clip(RoundedCornerShape(8.dp)),
-                        )
-                    }
-                    AppText(
-                        text = payload.title,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                        color = AppContentColors.primaryText(),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
+                if (payload.cover.isNotBlank()) {
+                    PageAwareAsyncImage(
+                        model = payload.cover,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(width = 76.dp, height = 48.dp)
+                            .clip(RoundedCornerShape(8.dp)),
                     )
                 }
-                AppTextField(value = text, onValueChange = {
+                AppText(
+                    text = payload.title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                    color = AppContentColors.primaryText(),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            AppTextField(
+                value = text,
+                onValueChange = {
                     if (!posting && !published) {
                         val next = it.take(2000)
                         mentions = editCommentMentions(mentions, text, next, next.length)
                         text = next
                     }
-                }, placeholder = stringResource(R.string.w15_shr_say_something), singleLine = false, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
-                if (!published) ShareRichTextTools(
-                    contentKey = payload.key, enabled = !posting,
+                },
+                placeholder = stringResource(R.string.w15_shr_say_something),
+                singleLine = false,
+                minLines = 3,
+                maxLines = 5,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (!published) {
+                ShareRichTextTools(
+                    contentKey = payload.key,
+                    enabled = !posting,
                     onAppend = { text = (text + it).take(2000) },
                     onMentions = { selected ->
                         val nextText = text + selected.joinToString(separator = "") { "@${it.name} " }
@@ -157,28 +238,85 @@ internal fun ContentDynamicShareSheet(payload: ContentSharePayload, onDismiss: (
                             true
                         } else false
                     },
-                    onTopic = { topic -> text = (text + "#${topic.name}# ").take(2000); selectedTopic = com.android.purebilibili.data.model.response.DynamicCreateTopic(topic.id, topic.name) },
+                    onTopic = { topic ->
+                        text = (text + "#${topic.name}# ").take(2000)
+                        selectedTopic = DynamicCreateTopic(topic.id, topic.name)
+                    },
                 )
-                if (payload.replyOid > 0 || payload.bvid.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
-                    AppCheckbox(checked = alsoComment, onCheckedChange = { if (!posting && !published) alsoComment = it })
-                    AppText(stringResource(R.string.w15_shr_also_comment), style = MaterialTheme.typography.bodyMedium)
-                }
-                error?.let {
-                    AppText(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                Spacer(Modifier.height(4.dp))
             }
-            AppHorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            if (payload.replyOid > 0 || payload.bvid.isNotBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .toggleable(
+                            value = alsoComment,
+                            enabled = !posting && !published,
+                            role = Role.Checkbox,
+                            onValueChange = { alsoComment = it },
+                        )
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AppCheckbox(
+                        checked = alsoComment,
+                        onCheckedChange = null,
+                        enabled = !posting && !published,
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                    AppText(
+                        text = stringResource(R.string.w15_shr_also_comment),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = AppContentColors.primaryText(),
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = error != null,
+                enter = if (reducedMotion) fadeIn(effectsSpec) else expandVertically(spatialSpec) + fadeIn(effectsSpec),
+                exit = if (reducedMotion) fadeOut(effectsSpec) else shrinkVertically(spatialSpec) + fadeOut(effectsSpec),
+                label = "dynamicShareErrorBanner",
             ) {
-                AppTextButton(onClick = onDismiss, enabled = !posting, modifier = Modifier.weight(1f)) { AppText(stringResource(if (published) R.string.w15_done else R.string.w15_cancel)) }
-                AppButton(enabled = !posting, modifier = Modifier.weight(1f), onClick = {
+                error?.let { message ->
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        AppText(
+                            text = message,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+        AppHorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AppTextButton(
+                onClick = { if (published || onBack == null) onDismiss() else onBack() },
+                enabled = !posting,
+                modifier = Modifier.weight(1f),
+            ) {
+                AppText(stringResource(if (published) R.string.w15_done else R.string.w15_cancel))
+            }
+            AppButton(
+                enabled = !posting,
+                modifier = Modifier.weight(1f),
+                onClick = {
                     if (posting) return@AppButton
                     posting = true
                     error = null
@@ -197,7 +335,13 @@ internal fun ContentDynamicShareSheet(payload: ContentSharePayload, onDismiss: (
                             checkAccount()
                             val richContents = buildShareRichContents(text, mentions)
                             if (!published) {
-                                VideoDynamicShareRepository.shareResource(resource, payload.dynamicType ?: kotlin.error(context.getString(R.string.w15_shr_unsupported_dyn)), text, richContents, selectedTopic?.takeIf { "#${it.name}#" in text }).getOrThrow()
+                                VideoDynamicShareRepository.shareResource(
+                                    resource,
+                                    payload.dynamicType ?: kotlin.error(context.getString(R.string.w15_shr_unsupported_dyn)),
+                                    text,
+                                    richContents,
+                                    selectedTopic?.takeIf { "#${it.name}#" in text },
+                                ).getOrThrow()
                                 checkAccount()
                                 published = true
                                 onSuccess()
@@ -221,9 +365,45 @@ internal fun ContentDynamicShareSheet(payload: ContentSharePayload, onDismiss: (
                                 tone = AppBulletinTone.Success,
                             )
                             onDismiss()
-                        } catch (cancelled: CancellationException) { throw cancelled } catch (failure: Exception) { error = failure.message ?: context.getString(R.string.w15_shr_retry_err) } finally { posting = false }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            error = failure.message ?: context.getString(R.string.w15_shr_retry_err)
+                        } finally {
+                            posting = false
+                        }
                     }
-                }) { AppText(stringResource(if (posting) R.string.w15_publishing else if (published) R.string.w15_retry_comment else R.string.w15_publish)) }
+                },
+            ) {
+                val buttonState = when {
+                    posting -> 0
+                    published -> 1
+                    else -> 2
+                }
+                AnimatedContent(
+                    targetState = buttonState,
+                    contentKey = { it },
+                    transitionSpec = { fadeIn(effectsSpec) togetherWith fadeOut(effectsSpec) },
+                    label = "dynamicPublishButtonState",
+                ) { state ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (state == 0) {
+                            AppCircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        }
+                        AppText(
+                            stringResource(
+                                when (state) {
+                                    0 -> R.string.w15_publishing
+                                    1 -> R.string.w15_retry_comment
+                                    else -> R.string.w15_publish
+                                },
+                            ),
+                        )
+                    }
+                }
             }
         }
     }

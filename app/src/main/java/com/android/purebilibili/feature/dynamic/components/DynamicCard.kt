@@ -1684,6 +1684,12 @@ private fun DynamicCardInteractionPreview(
                             }
                         }
                     } else null
+                val commentFace = if (interactionItem.type == 1) {
+                    resolveDynamicInteractionCommentFace(interactionItem, item.modules.module_author)
+                } else ""
+                val commentMid = if (interactionItem.type == 1) {
+                    resolveDynamicInteractionCommentMid(interactionItem)
+                } else 0L
                 Row(
                     modifier = if (onPreviewClick != null) {
                         Modifier
@@ -1694,19 +1700,37 @@ private fun DynamicCardInteractionPreview(
                                 onClick = onPreviewClick,
                             )
                     } else Modifier,
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = if (commentFace.isNotBlank()) Alignment.Top else Alignment.CenterVertically,
                 ) {
-                    AppIcon(
-                        imageVector = if (interactionItem.type == 1) {
-                            Icons.Outlined.ChatBubbleOutline
-                        } else {
-                            Icons.Outlined.ThumbUp
-                        },
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = AppContentColors.secondaryText()
-                    )
-                    Spacer(modifier = Modifier.width(AppSpacingTokens.ExtraSmall))
+                    if (commentFace.isNotBlank()) {
+                        PageAwareAsyncImage(
+                            model = com.android.purebilibili.core.util.FormatUtils.fixImageUrl(commentFace),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .padding(top = 1.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                .then(
+                                    if (commentMid > 0L) {
+                                        Modifier.appActionClickable { onUserClick(commentMid) }
+                                    } else Modifier
+                                ),
+                        )
+                    } else {
+                        AppIcon(
+                            imageVector = if (interactionItem.type == 1) {
+                                Icons.Outlined.ChatBubbleOutline
+                            } else {
+                                Icons.Outlined.ThumbUp
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = AppContentColors.secondaryText()
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(if (commentFace.isNotBlank()) 6.dp else AppSpacingTokens.ExtraSmall))
                     RichTextContent(
                         onLinkClick = onOpenLink,
                         desc = desc,

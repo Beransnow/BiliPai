@@ -42,6 +42,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -721,15 +724,38 @@ private fun FavoriteCategoryContent(
                 )
             }
         }
-        if (state.isSelecting) {
+        val reduceMotion = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current
+        androidx.compose.animation.AnimatedVisibility(
+            visible = state.isSelecting,
+            enter = if (reduceMotion) {
+                androidx.compose.animation.fadeIn(animationSpec = androidx.compose.animation.core.snap())
+            } else {
+                androidx.compose.animation.slideInVertically(
+                    animationSpec = com.android.purebilibili.core.ui.motion.AppMotionTokens.spatialStandardSpec(),
+                    initialOffsetY = { it / 2 },
+                ) + androidx.compose.animation.fadeIn(
+                    animationSpec = com.android.purebilibili.core.ui.motion.AppMotionTokens.standardSpec(),
+                )
+            },
+            exit = if (reduceMotion) {
+                androidx.compose.animation.fadeOut(animationSpec = androidx.compose.animation.core.snap())
+            } else {
+                androidx.compose.animation.slideOutVertically(
+                    animationSpec = com.android.purebilibili.core.ui.motion.AppMotionTokens.emphasizedSpec(),
+                    targetOffsetY = { it / 2 },
+                ) + androidx.compose.animation.fadeOut(
+                    animationSpec = com.android.purebilibili.core.ui.motion.AppMotionTokens.standardSpec(),
+                )
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(start = 12.dp, end = 12.dp, bottom = contentPadding.calculateBottomPadding() + 12.dp),
+        ) {
             val visibleIds = remember(visibleItems) { visibleItems.mapTo(mutableSetOf()) { it.id } }
             val otherPgcStatuses = remember(state.pgcStatus) {
                 FavoritePgcStatus.entries.filter { it != state.pgcStatus }
             }
-            AppFloatingToolbar(
-                modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(start = 12.dp, end = 12.dp, bottom = contentPadding.calculateBottomPadding() + 12.dp),
-            ) {
+            AppFloatingToolbar {
                 if (state.isPgc) {
                     val allSelected = visibleIds.isNotEmpty() && state.selectedIds.containsAll(visibleIds)
                     AppTextButton(
@@ -747,10 +773,14 @@ private fun FavoriteCategoryContent(
                         }
                     }
                 } else {
-                    AppTextButton(onClick = { showBatchRemoveConfirm = true }) {
+                    val deleteEnabled = state.selectedIds.isNotEmpty()
+                    AppTextButton(
+                        enabled = deleteEnabled,
+                        onClick = { showBatchRemoveConfirm = true },
+                    ) {
                         AppText(
                             stringResource(R.string.w13_delete_count_fmt, state.selectedIds.size),
-                            color = AppContentColors.error(),
+                            color = if (deleteEnabled) AppContentColors.error() else AppContentColors.error().copy(alpha = 0.38f),
                         )
                     }
                 }
@@ -962,6 +992,7 @@ private fun FavoriteCategoryFilterRow(
     AppThemeAdaptiveTabRow(
         // Glass indicator fills the measured slot; native geometry keeps its defaults.
         liquidGlassAdaptIndicatorToLabel = !com.android.purebilibili.core.ui.LocalAppThemeConfig.current.liquidGlassEnabled,
+        liquidGlassAllowHorizontalOverflow = false,
         role = com.android.purebilibili.core.ui.components.AppTabRowRole.SECONDARY,
         options = options,
         selectedValue = selectedIndex.coerceIn(0, labels.lastIndex.coerceAtLeast(0)),
@@ -1127,12 +1158,49 @@ private fun FavoritePgcCard(
             com.android.purebilibili.navigation3.BiliPaiNavKey.BangumiPlayer(seasonId = item.id, epId = 0L), onClick,
         )
     } else null
+    val cardShape = AppShapes.container(ContainerLevel.Card)
+    val reduceMotion = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current
+    val accentColor = AppContentColors.accent()
+    val selectionScale = androidx.compose.animation.core.animateFloatAsState(
+        targetValue = if (selected && !reduceMotion) 0.975f else 1f,
+        animationSpec = if (reduceMotion) {
+            androidx.compose.animation.core.snap()
+        } else {
+            com.android.purebilibili.core.ui.motion.AppMotionTokens.spatialStandardSpec()
+        },
+        label = "favoritePgcSelectionScale",
+    )
+    val selectionBorderColor = androidx.compose.animation.animateColorAsState(
+        targetValue = if (selected) accentColor.copy(alpha = 0.85f) else androidx.compose.ui.graphics.Color.Transparent,
+        animationSpec = if (reduceMotion) {
+            androidx.compose.animation.core.snap()
+        } else {
+            com.android.purebilibili.core.ui.motion.AppMotionTokens.standardSpec()
+        },
+        label = "favoritePgcSelectionBorder",
+    )
     AppSurface(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                val s = selectionScale.value
+                scaleX = s
+                scaleY = s
+            }
             .then(container?.modifier ?: Modifier)
+            .drawWithContent {
+                drawContent()
+                val borderColor = selectionBorderColor.value
+                if (borderColor.alpha > 0f) {
+                    drawOutline(
+                        outline = cardShape.createOutline(size, layoutDirection, this),
+                        color = borderColor,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()),
+                    )
+                }
+            }
             .appCombinedClickable(onClick = appActionWithFeedback(container?.onClick ?: onClick), onLongClick = onLongClick),
-        shape = AppShapes.container(ContainerLevel.Card),
+        shape = cardShape,
         color = AppSurfaceTokens.cardContainer(),
     ) {
         Column {

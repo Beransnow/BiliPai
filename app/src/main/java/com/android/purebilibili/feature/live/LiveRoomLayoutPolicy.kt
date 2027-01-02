@@ -7,7 +7,7 @@ import com.android.purebilibili.core.util.FormatUtils
 import com.android.purebilibili.R
 import com.android.purebilibili.core.util.localizedString
 
-internal const val LIVE_INPUT_HEIGHT_DP = 70
+internal const val LIVE_INPUT_HEIGHT_DP = 62
 internal const val LIVE_CHAT_INPUT_GAP_DP = 55
 internal const val LIVE_VERTICAL_CHAT_IDLE_GAP_DP = 8
 internal const val LIVE_VERTICAL_CHAT_CONTROLS_GAP_DP = 76
@@ -229,7 +229,7 @@ internal fun shouldShowLiveQuickChipsRow(
         )
 }
 
-/** 竖屏顶栏高能榜头像数随可用宽度与字体缩放分级降级，窄屏和大字优先保留主播名与关注入口。 */
+/** 竖屏快捷行高能榜头像数随可用宽度与字体缩放分级降级，常规手机优先完整展示前 3 名。 */
 internal fun resolveLiveHeaderAudienceAvatarCount(
     widthDp: Float,
     fontScale: Float,
@@ -238,8 +238,8 @@ internal fun resolveLiveHeaderAudienceAvatarCount(
     if (inSplitSidebar) return 0
     val effectiveWidth = widthDp / fontScale.coerceAtLeast(1f)
     return when {
-        effectiveWidth < 340f -> 0
-        effectiveWidth < 400f -> 2
+        effectiveWidth < 260f -> 0
+        effectiveWidth < 310f -> 2
         else -> 3
     }
 }
@@ -322,6 +322,10 @@ fun formatLiveViewerCount(
 }
 
 /** 未就绪的尺寸不覆盖详情方向；像素宽高比参与实际画面方向判断。 */
+/** 仅观众普通弹幕进入视频画面弹幕层；系统通知（撤回、进房、礼物、红包、投票等）与醒目留言只保留在聊天区/专属浮层。 */
+internal fun shouldEmitLiveVideoDanmaku(item: LiveDanmakuItem): Boolean =
+    !item.isSuperChat && !item.isSystem
+
 internal fun resolveLiveVideoIsPortrait(width: Int, height: Int, pixelRatio: Float = 1f): Boolean? {
     if (width <= 0 || height <= 0 || !pixelRatio.isFinite() || pixelRatio <= 0f) return null
     return width * pixelRatio < height

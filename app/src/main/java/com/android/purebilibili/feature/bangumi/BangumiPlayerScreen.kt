@@ -25,10 +25,12 @@ import com.android.purebilibili.core.ui.components.appElasticPress
 import com.android.purebilibili.core.ui.rememberAppCollectionIcon
 import com.android.purebilibili.core.ui.rememberAppDownloadIcon
 import com.android.purebilibili.feature.download.BatchDownloadCandidate
-import com.android.purebilibili.feature.download.buildBangumiBatchDownloadCandidates
-import com.android.purebilibili.feature.download.BatchDownloadDialog
+import com.android.purebilibili.feature.download.BatchDownloadSheetContent
 import com.android.purebilibili.feature.download.DownloadManager
-import com.android.purebilibili.feature.download.DownloadQualityDialog
+import com.android.purebilibili.feature.download.DownloadQualitySheetContent
+import com.android.purebilibili.feature.download.appendBatchAudioDownloadOption
+import com.android.purebilibili.feature.download.buildBangumiBatchDownloadCandidates
+import com.android.purebilibili.feature.download.rememberDownloadPreferenceState
 import androidx.compose.foundation.clickable
 
 
@@ -137,6 +139,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import com.android.purebilibili.core.util.FormatUtils
 import androidx.compose.material.icons.Icons
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -222,8 +225,6 @@ fun BangumiPlayerScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val coinDialogVisible by viewModel.coinDialogVisible.collectAsStateWithLifecycle()
     var showCourseDownloadMenu by remember { mutableStateOf(false) }
-    var showCourseQualityDialog by remember { mutableStateOf(false) }
-    var showCourseBatchDialog by remember { mutableStateOf(false) }
     val favoriteFolders by viewModel.favoriteFolders.collectAsStateWithLifecycle()
     val completionKeepsakePrompt by viewModel.completionKeepsakePrompt.collectAsStateWithLifecycle()
     val userCoinBalance by viewModel.userCoinBalance.collectAsStateWithLifecycle()
@@ -363,9 +364,17 @@ fun BangumiPlayerScreen(
     val miniPlayerManager = remember(context) {
         MiniPlayerManager.getInstance(context.applicationContext)
     }
+    val bangumiPipEntryAction = com.android.purebilibili.feature.video.ui.components.rememberPlayerPipEntryAction(
+        supportsInAppMini = seasonId > 0L,
+    )
     var isInPipMode by remember(hostActivity) {
         mutableStateOf(android.os.Build.VERSION.SDK_INT >= 24 && hostActivity?.isInPictureInPictureMode == true)
     }
+    var showPipPermissionDialog by rememberSaveable { mutableStateOf(false) }
+    com.android.purebilibili.feature.video.player.SystemPipPermissionDialog(
+        visible = showPipPermissionDialog,
+        onDismiss = { showPipPermissionDialog = false },
+    )
     DisposableEffect(hostActivity, miniPlayerManager) {
         val activity = hostActivity as? androidx.activity.ComponentActivity
         val listener = androidx.core.util.Consumer<androidx.core.app.PictureInPictureModeChangedInfo> {
@@ -586,15 +595,21 @@ fun BangumiPlayerScreen(
     }
     LaunchedEffect(viewModel, context) {
         viewModel.toastEvent.collect { message ->
-            AppStatusPillBus.showOrToast(context, message)
+            AppStatusPillBus.showOrToast(
+                context = context,
+                message = message,
+                replaceKey = "bangumi_playback_feedback",
+            )
         }
     }
-    val likeBulletinController by rememberUpdatedState(
-        LocalAppBulletinController.current.takeUnless { isInPipMode },
-    )
     LaunchedEffect(viewModel, context) {
         viewModel.likeFeedbackEvents.collect { message ->
-            likeBulletinController.showOrToast(context, message)
+            AppStatusPillBus.showOrToast(
+                context = context,
+                message = message,
+                kind = com.android.purebilibili.feature.comment.resolveLikeFeedbackPillKind(message),
+                replaceKey = "bangumi_like_feedback",
+            )
         }
     }
 
@@ -728,31 +743,53 @@ fun BangumiPlayerScreen(
         onDanmakuInputClick = onDanmakuInputClick,
         isInPipMode = isInPipMode,
         onPipClick = {
-            if (android.os.Build.VERSION.SDK_INT >= 26 && hostActivity != null &&
-                hostActivity.packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
-                try {
-                    landscapeCommentVisible = false
-                    showDanmakuSend = false
-                    val params = android.app.PictureInPictureParams.Builder()
-                        .setAspectRatio(com.android.purebilibili.core.util.resolveSafeAndroidPipRational(
-                            exoPlayer.videoSize.width, exoPlayer.videoSize.height
-                        )).build()
-                    miniPlayerManager.updatePlaybackRoutePipRequest(true)
-                    if (!hostActivity.enterPictureInPictureMode(params)) {
-                        miniPlayerManager.updatePlaybackRoutePipRequest(false)
-                        AppStatusPillBus.showOrToast(context, context.getString(R.string.w12_pgm_pip_check_perm))
-                    }
-                } catch (error: IllegalStateException) {
-                    miniPlayerManager.updatePlaybackRoutePipRequest(false)
-                    AppStatusPillBus.showOrToast(context, context.getString(R.string.w12_pgm_pip_unavailable_now))
-                } catch (error: IllegalArgumentException) {
-                    miniPlayerManager.updatePlaybackRoutePipRequest(false)
-                    AppStatusPillBus.showOrToast(context, context.getString(R.string.w12_pgm_pip_unsupported_params))
-                } catch (error: SecurityException) {
-                    miniPlayerManager.updatePlaybackRoutePipRequest(false)
-                    AppStatusPillBus.showOrToast(context, context.getString(R.string.w12_pgm_pip_check_perm))
-                }
-            } else AppStatusPillBus.showOrToast(context, context.getString(R.string.w12_pgm_pip_unsupported_device))
+            if (isAudioOnly) {
+                AppStatusPillBus.showOrToast(context, context.getString(R.string.w12_live_ctrl_restore_video_first))
+            } else if (bangumiPipEntryAction == com.android.purebilibili.feature.video.ui.components.PlayerPipEntryAction.InAppMini &&
+                seasonId > 0L
+            ) {
+                landscapeCommentVisible = false
+                showDanmakuSend = false
+                val currentEp = successState?.currentEpisode
+                val seasonDetail = successState?.seasonDetail
+                val epTitle = currentEp?.longTitle?.ifBlank { currentEp.title }.orEmpty()
+                val displayTitle = resolveBangumiOverlayShareTitle(
+                    title = seasonDetail?.title.orEmpty(),
+                    subtitle = epTitle,
+                ).ifBlank { seasonDetail?.title.orEmpty() }
+                val displayCover = currentEp?.cover?.ifBlank { seasonDetail?.cover.orEmpty() }
+                    ?: seasonDetail?.cover.orEmpty()
+                miniPlayerManager.setBangumiInfo(
+                    seasonId = seasonDetail?.seasonId ?: seasonId,
+                    epId = currentEp?.id ?: epId,
+                    isCourse = isCourse,
+                    bvid = currentEp?.bvid,
+                    cid = currentEp?.cid ?: 0L,
+                    aid = currentEp?.aid ?: 0L,
+                    title = displayTitle,
+                    cover = displayCover,
+                    owner = seasonDetail?.title.orEmpty(),
+                    externalPlayer = exoPlayer,
+                )
+                miniPlayerManager.enterMiniMode(forced = true)
+                playerSlot.detachWithoutRelease()
+                onBack()
+            } else {
+                landscapeCommentVisible = false
+                showDanmakuSend = false
+                val result = com.android.purebilibili.feature.video.player.requestSystemPictureInPicture(
+                    activity = hostActivity,
+                    context = context,
+                    miniPlayerManager = miniPlayerManager,
+                    player = exoPlayer,
+                )
+                com.android.purebilibili.feature.video.player.handleSystemPipEntryFailure(
+                    result = result,
+                    context = context,
+                    onShowPermissionDialog = { showPipPermissionDialog = true },
+                    onShowFeedback = { message -> AppStatusPillBus.showOrToast(context, message) },
+                )
+            }
         },
         isAudioOnly = isAudioOnly,
         onAudioOnlyToggle = { isAudioOnly = !isAudioOnly },
@@ -1016,8 +1053,12 @@ fun BangumiPlayerScreen(
 
         onDispose {
             viewModel.detachPlayer(exoPlayer)
-            miniPlayerManager.endPageOwnedPlayback(exoPlayer)
-            playerSlot.release()
+            if (!miniPlayerManager.isPlayerManaged(exoPlayer)) {
+                miniPlayerManager.endPageOwnedPlayback(exoPlayer)
+                playerSlot.release()
+            } else {
+                playerSlot.detachWithoutRelease()
+            }
             // 离开番剧页后按全局方向策略恢复或保持横屏。
             context.findActivity()?.applyPlayerRequestedOrientation(
                 requestedOrientation = com.android.purebilibili.core.util.resolveAppBaseRequestedOrientation(
@@ -1343,6 +1384,7 @@ fun BangumiPlayerScreen(
             CompositionLocalProvider(
                 LocalAmbientPresentation provides ambientPresentation,
                 LocalAmbientController provides ambientController,
+                com.android.purebilibili.feature.video.ui.components.LocalPlayerPipEntryAction provides bangumiPipEntryAction,
             ) {
                 Box(modifier = Modifier.fillMaxSize().layout { measurable, constraints ->
                     val inset = if (commentPanelVisible) {
@@ -2235,59 +2277,25 @@ fun BangumiPlayerScreen(
     )
 
     if (showCourseDownloadMenu && successState != null) {
-        val isCourseContent = successState.seasonDetail.seasonType == 10
-        val episodes = remember(successState.seasonDetail) {
-            bangumiAllEpisodes(successState.seasonDetail)
+        val detail = successState.seasonDetail
+        val isCourseContent = detail.seasonType == 10
+        val episodes = remember(detail) {
+            bangumiAllEpisodes(detail)
         }
-        CourseDownloadSheet(
-            isCourseContent = isCourseContent,
-            episodeCount = episodes.size,
-            onDismiss = { showCourseDownloadMenu = false },
-            onCurrent = { showCourseQualityDialog = true },
-            onBatch = { showCourseBatchDialog = true },
-        )
-    }
-
-    if (showCourseQualityDialog && successState != null) {
         val qualityOptions = remember(successState.acceptQuality, successState.acceptDescription) {
             successState.acceptQuality
                 .zip(successState.acceptDescription)
                 .distinctBy { it.first }
                 .sortedByDescending { it.first }
                 .ifEmpty { listOf(successState.quality to "${successState.quality}P") }
-        }
-        DownloadQualityDialog(
-            title = successState.currentEpisode.title.ifBlank { successState.seasonDetail.title },
-            qualityOptions = qualityOptions,
-            currentQuality = successState.quality,
-            vipQualityIds = emptySet(),
-            onQualitySelected = { quality, options ->
-                viewModel.downloadEpisodeWithQuality(quality, options)
-                showCourseQualityDialog = false
-            },
-            onDismiss = { showCourseQualityDialog = false },
-        )
-    }
-
-    if (showCourseBatchDialog && successState != null) {
-        val detail = successState.seasonDetail
-        val episodes = remember(detail) {
-            bangumiAllEpisodes(detail)
         }
         val candidates = remember(detail, episodes, successState.currentEpisode.id) {
             buildBangumiBatchDownloadCandidates(
                 detail = detail,
                 episodes = episodes,
-                isCourse = detail.seasonType == 10,
+                isCourse = isCourseContent,
                 selectedEpisodeId = successState.currentEpisode.id,
             )
-        }
-        val qualityOptions = remember(successState.acceptQuality, successState.acceptDescription) {
-            successState.acceptQuality
-                .zip(successState.acceptDescription)
-                .distinctBy { it.first }
-                .sortedByDescending { it.first }
-                .ifEmpty { listOf(successState.quality to "${successState.quality}P") }
         }
         val downloadTasks by DownloadManager.tasks.collectAsStateWithLifecycle()
         val downloadedIds = remember(downloadTasks) {
@@ -2302,24 +2310,35 @@ fun BangumiPlayerScreen(
                 .map { "${it.bvid}#${it.cid}" }
                 .toSet()
         }
-        BatchDownloadDialog(
-            title = detail.title,
-            candidates = candidates,
+        CourseDownloadSheet(
+            isCourseContent = isCourseContent,
+            currentEpisodeTitle = successState.currentEpisode.title.ifBlank { detail.title },
+            seasonTitle = detail.title,
+            episodesCount = episodes.size,
             qualityOptions = qualityOptions,
             currentQuality = successState.quality,
+            candidates = candidates,
             downloadedIds = downloadedIds,
             audioDownloadedIds = audioDownloadedIds,
-            onConfirm = { quality, options, selected ->
-                viewModel.downloadEpisodesBatch(quality, options, selected)
-                showCourseBatchDialog = false
+            onDismiss = { showCourseDownloadMenu = false },
+            onDownloadCurrent = { quality, options ->
+                viewModel.downloadEpisodeWithQuality(quality, options)
+                showCourseDownloadMenu = false
             },
-            onDismiss = { showCourseBatchDialog = false },
+            onDownloadBatch = { quality, options, selected ->
+                viewModel.downloadEpisodesBatch(quality, options, selected)
+                showCourseDownloadMenu = false
+            },
         )
     }
 }
 
 private class BangumiPlayerSlot {
     var player by mutableStateOf<ExoPlayer?>(null)
+
+    fun detachWithoutRelease() {
+        player = null
+    }
 
     fun release() {
         player?.release()
@@ -2501,94 +2520,149 @@ private fun BangumiAutoFullscreenEffect(
     )
 }
 
+private enum class CourseDownloadSheetStep {
+    OPTIONS,
+    QUALITY,
+    BATCH,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CourseDownloadSheet(
     isCourseContent: Boolean,
-    episodeCount: Int,
+    currentEpisodeTitle: String,
+    seasonTitle: String,
+    episodesCount: Int,
+    qualityOptions: List<Pair<Int, String>>,
+    currentQuality: Int,
+    candidates: List<BatchDownloadCandidate>,
+    downloadedIds: Set<String>,
+    audioDownloadedIds: Set<String>,
     onDismiss: () -> Unit,
-    onCurrent: () -> Unit,
-    onBatch: () -> Unit,
+    onDownloadCurrent: (Int, com.android.purebilibili.feature.download.DownloadOptions) -> Unit,
+    onDownloadBatch: (Int, com.android.purebilibili.feature.download.DownloadOptions, List<BatchDownloadCandidate>) -> Unit,
 ) {
+    val hasMultipleEpisodes = episodesCount > 1
+    var step by remember(hasMultipleEpisodes) {
+        mutableStateOf(
+            if (hasMultipleEpisodes) CourseDownloadSheetStep.OPTIONS else CourseDownloadSheetStep.QUALITY
+        )
+    }
     AppModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (hasMultipleEpisodes && step != CourseDownloadSheetStep.OPTIONS) {
+                step = CourseDownloadSheetStep.OPTIONS
+            } else {
+                onDismiss()
+            }
+        },
         useWindowPredictiveBack = true,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 28.dp),
-        ) {
-            AppText(
-                text = stringResource(R.string.w12_pgm_cache_options),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        onDismiss()
-                        onCurrent()
-                    }
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AppIcon(
-                    imageVector = rememberAppDownloadIcon(),
-                    contentDescription = null,
-                    tint = AppContentColors.accent(),
-                )
-                Spacer(modifier = Modifier.width(16.dp))
-                Column {
-                    AppText(
-                        text = stringResource(R.string.w12_pgm_cache_current_ep),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = AppContentColors.primaryText(),
-                    )
-                    AppText(
-                        text = if (isCourseContent) {
-                            stringResource(R.string.w12_pgm_cache_course_desc)
-                        } else {
-                            stringResource(R.string.w12_pgm_cache_ep_desc)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AppContentColors.secondaryText(),
-                    )
-                }
-            }
-            if (episodeCount > 1) {
-                Row(
+        AnimatedContent(
+            targetState = step,
+            label = "courseDownloadSheetStep",
+        ) { currentStep ->
+            when (currentStep) {
+                CourseDownloadSheetStep.OPTIONS -> Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
-                            onDismiss()
-                            onBatch()
-                        }
-                        .padding(horizontal = 16.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .navigationBarsPadding()
+                        .padding(bottom = 24.dp),
                 ) {
-                    AppIcon(
-                        imageVector = rememberAppCollectionIcon(),
-                        contentDescription = null,
-                        tint = AppContentColors.accent(),
+                    AppText(
+                        text = stringResource(R.string.w12_pgm_cache_options),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column {
-                        AppText(
-                            text = stringResource(if (isCourseContent) R.string.w12_pgm_batch_cache_course else R.string.w12_pgm_batch_cache_ep),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = AppContentColors.primaryText(),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { step = CourseDownloadSheetStep.QUALITY }
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AppIcon(
+                            imageVector = rememberAppDownloadIcon(),
+                            contentDescription = null,
+                            tint = AppContentColors.accent(),
                         )
-                        AppText(
-                            text = if (isCourseContent) {
-                                stringResource(R.string.w12_pgm_batch_cache_course_desc_fmt, episodeCount)
-                            } else {
-                                stringResource(R.string.w12_pgm_batch_cache_ep_desc_fmt, episodeCount)
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column {
+                            AppText(
+                                text = stringResource(R.string.w12_pgm_cache_current_ep),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = AppContentColors.primaryText(),
+                            )
+                            AppText(
+                                text = if (isCourseContent) {
+                                    stringResource(R.string.w12_pgm_cache_course_desc)
+                                } else {
+                                    stringResource(R.string.w12_pgm_cache_ep_desc)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppContentColors.secondaryText(),
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { step = CourseDownloadSheetStep.BATCH }
+                            .padding(horizontal = 16.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AppIcon(
+                            imageVector = rememberAppCollectionIcon(),
+                            contentDescription = null,
+                            tint = AppContentColors.accent(),
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column {
+                            AppText(
+                                text = stringResource(if (isCourseContent) R.string.w12_pgm_batch_cache_course else R.string.w12_pgm_batch_cache_ep),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = AppContentColors.primaryText(),
+                            )
+                            AppText(
+                                text = if (isCourseContent) {
+                                    stringResource(R.string.w12_pgm_batch_cache_course_desc_fmt, episodesCount)
+                                } else {
+                                    stringResource(R.string.w12_pgm_batch_cache_ep_desc_fmt, episodesCount)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AppContentColors.secondaryText(),
+                            )
+                        }
+                    }
+                }
+                CourseDownloadSheetStep.QUALITY -> DownloadQualitySheetContent(
+                    title = currentEpisodeTitle,
+                    qualityOptions = qualityOptions,
+                    currentQuality = currentQuality,
+                    vipQualityIds = emptySet(),
+                    onQualitySelected = onDownloadCurrent,
+                    onBack = if (hasMultipleEpisodes) ({ step = CourseDownloadSheetStep.OPTIONS }) else null,
+                    onDismiss = onDismiss,
+                )
+                CourseDownloadSheetStep.BATCH -> {
+                    val audioQualityLabel = stringResource(R.string.w12_audio)
+                    val selectableQualities = remember(qualityOptions, audioQualityLabel) {
+                        appendBatchAudioDownloadOption(qualityOptions, audioQualityLabel)
+                    }
+                    val preferences = rememberDownloadPreferenceState(selectableQualities, currentQuality)
+                    if (preferences != null) {
+                        BatchDownloadSheetContent(
+                            title = seasonTitle,
+                            candidates = candidates,
+                            selectableQualities = selectableQualities,
+                            preferences = preferences,
+                            downloadedIds = downloadedIds,
+                            audioDownloadedIds = audioDownloadedIds,
+                            onConfirm = onDownloadBatch,
+                            onDismiss = {
+                                if (hasMultipleEpisodes) step = CourseDownloadSheetStep.OPTIONS else onDismiss()
                             },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = AppContentColors.secondaryText(),
                         )
                     }
                 }

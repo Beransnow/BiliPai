@@ -114,7 +114,11 @@ internal fun LiveFollowChip(
                 .height(pillHeight)
                 .clip(CircleShape)
                 .background(containerColor)
-                .padding(horizontal = if (compact) 10.dp else 12.dp),
+                .then(
+                    if (isFollowing) Modifier.border(0.5.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                    else Modifier
+                )
+                .padding(horizontal = if (compact) 11.dp else 13.dp),
             contentAlignment = Alignment.Center,
         ) {
             AppText(
@@ -276,7 +280,7 @@ internal fun Modifier.liveRoomAmbientGlow(seed: Color): Modifier = drawWithCache
 }
 
 /**
- * 顶栏右侧高能观众头像叠层 + 人数胶囊：根据可用宽度与字体缩放分级降级显示 0..3 个头像。
+ * 高能观众头像叠层 + 人数胶囊：根据可用宽度与字体缩放分级降级显示 0..3 个头像。
  */
 @Composable
 internal fun LiveHeaderAudiencePill(
@@ -285,76 +289,94 @@ internal fun LiveHeaderAudiencePill(
     onlineBadgeText: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compactRow: Boolean = false,
 ) {
     val visibleViewers = remember(viewers, avatarLimit) {
         if (avatarLimit <= 0) emptyList() else viewers.take(avatarLimit)
     }
     if (visibleViewers.isEmpty() && onlineBadgeText.isBlank()) return
     val cd = stringResource(R.string.w12_live_high_energy_rank)
+    val avatarSize = if (compactRow) 24.dp else 28.dp
+    val pillHeight = if (compactRow) 26.dp else 28.dp
     Row(
         modifier = modifier
-            .heightIn(min = 48.dp)
+            .heightIn(min = if (compactRow) 36.dp else 48.dp)
             .appElasticPress(enabled = true)
             .clickable(role = Role.Button, onClickLabel = cd, onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription = if (onlineBadgeText.isNotBlank()) "$cd $onlineBadgeText" else cd
             },
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy((-6).dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        visibleViewers.forEachIndexed { index, viewer ->
-            val ringColor = LiveRankRingColors.getOrElse(index) { LiveRankRingColors.last() }
-            Box(modifier = Modifier.size(28.dp)) {
-                PageAwareAsyncImage(
-                    model = com.android.purebilibili.core.util.FormatUtils.fixImageUrl(viewer.face),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                        .background(LiveHeaderChipSurface)
-                        .border(1.dp, ringColor, CircleShape),
-                )
-                val rankNumber = viewer.rank.takeIf { it > 0 } ?: (index + 1)
-                AppText(
-                    text = rankNumber.toString(),
-                    color = Color.Black,
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 10.sp),
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .offset(y = 2.dp)
-                        .background(ringColor, CircleShape)
-                        .padding(horizontal = 3.dp),
-                )
+        if (visibleViewers.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                visibleViewers.forEachIndexed { index, viewer ->
+                    val ringColor = LiveRankRingColors.getOrElse(index) { LiveRankRingColors.last() }
+                    Box(modifier = Modifier.size(avatarSize)) {
+                        PageAwareAsyncImage(
+                            model = com.android.purebilibili.core.util.FormatUtils.fixImageUrl(viewer.face),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(LiveHeaderChipSurface)
+                                .border(1.dp, ringColor, CircleShape),
+                        )
+                        val rankNumber = viewer.rank.takeIf { it > 0 } ?: (index + 1)
+                        AppText(
+                            text = rankNumber.toString(),
+                            color = Color.Black,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp, lineHeight = 9.sp),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .offset(y = 2.dp)
+                                .background(ringColor, CircleShape)
+                                .padding(horizontal = 3.dp),
+                        )
+                    }
+                }
             }
         }
-        if (onlineBadgeText.isNotBlank()) {
-            Box(
-                modifier = Modifier
-                    .heightIn(min = 28.dp)
-                    .clip(CircleShape)
-                    .background(LiveHeaderChipSurface)
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                AppText(
-                    text = onlineBadgeText,
-                    color = Color.White,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 72.dp),
-                )
-            }
+        val pillText = onlineBadgeText.ifBlank { LiveContributionRankType.ONLINE.title }
+        Row(
+            modifier = Modifier
+                .height(pillHeight)
+                .clip(CircleShape)
+                .background(LiveHeaderChipSurface)
+                .border(0.5.dp, Color.White.copy(alpha = 0.10f), CircleShape)
+                .padding(start = 9.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            AppText(
+                text = pillText,
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 76.dp),
+            )
+            AppIcon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.72f),
+                modifier = Modifier.size(13.dp),
+            )
         }
     }
 }
 
 /**
- * 竖屏直播间顶栏下方的快捷胶囊行：直达在线榜、日榜、活跃红包与更多直播抽屉。
+ * 竖屏直播间顶栏下方的快捷胶囊行：统一展示高能在线榜（头像叠层或文本胶囊）、活跃红包与更多直播抽屉。
  */
 @Composable
 internal fun LiveQuickChipsRow(
@@ -365,6 +387,8 @@ internal fun LiveQuickChipsRow(
     onOpenRedPocket: (() -> Unit)?,
     onOpenMoreRooms: () -> Unit,
     modifier: Modifier = Modifier,
+    topRankViewers: List<LiveContributionRankItem> = emptyList(),
+    audienceAvatarLimit: Int = 0,
     onlineCountBadge: String = "",
     metaContent: (@Composable RowScope.() -> Unit)? = null,
 ) {
@@ -374,17 +398,34 @@ internal fun LiveQuickChipsRow(
     } else {
         LiveContributionRankType.ONLINE.title
     }
+    val useAudiencePill = showRankShortcuts && audienceAvatarLimit > 0 && topRankViewers.isNotEmpty()
     Row(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (showRankShortcuts) {
+        if (useAudiencePill) {
+            LiveHeaderAudiencePill(
+                viewers = topRankViewers,
+                avatarLimit = audienceAvatarLimit,
+                onlineBadgeText = onlineCountBadge,
+                onClick = { onOpenRank(LiveContributionRankType.ONLINE) },
+                compactRow = true,
+            )
+        } else if (showRankShortcuts) {
             LiveCompactHeaderChip(
                 label = onlineLabel,
                 onClick = { onOpenRank(LiveContributionRankType.ONLINE) },
+                trailingIcon = {
+                    AppIcon(
+                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                        contentDescription = null,
+                        tint = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.size(13.dp),
+                    )
+                },
             )
         }
         if (!redPocketText.isNullOrBlank() && onOpenRedPocket != null) {
@@ -422,7 +463,7 @@ internal fun LiveQuickChipsRow(
                     AppIcon(
                         imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                         contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.85f),
+                        tint = Color.White.copy(alpha = 0.80f),
                         modifier = Modifier.size(14.dp),
                     )
                 },
@@ -440,7 +481,7 @@ private fun LiveCompactHeaderChip(
 ) {
     Box(
         modifier = Modifier
-            .heightIn(min = 34.dp)
+            .heightIn(min = 36.dp)
             .appElasticPress(enabled = true)
             .clickable(role = Role.Button, onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -450,7 +491,8 @@ private fun LiveCompactHeaderChip(
                 .height(26.dp)
                 .clip(CircleShape)
                 .background(LiveHeaderChipSurface)
-                .padding(horizontal = 9.dp),
+                .border(0.5.dp, Color.White.copy(alpha = 0.10f), CircleShape)
+                .padding(start = 10.dp, end = if (trailingIcon != null) 7.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
@@ -459,6 +501,7 @@ private fun LiveCompactHeaderChip(
                 text = label,
                 color = Color.White,
                 style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,

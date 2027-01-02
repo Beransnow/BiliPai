@@ -241,17 +241,11 @@ fun DynamicScreen(
     val bulletinController = com.android.purebilibili.core.ui.components.LocalAppBulletinController.current
     val showFeedback: (String) -> Unit = { feedbackMessage ->
         if (feedbackMessage.isNotBlank()) {
-            if (bulletinController != null) {
-                bulletinController.show(message = feedbackMessage)
-            } else {
-                dynamicMenuScope.launch {
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    snackbarHostState.showSnackbar(
-                        message = feedbackMessage,
-                        duration = androidx.compose.material3.SnackbarDuration.Short,
-                    )
-                }
-            }
+            com.android.purebilibili.core.ui.AppStatusPillBus.showOrToast(
+                context = context,
+                message = feedbackMessage,
+                replaceKey = "dynamic_feedback",
+            )
         }
     }
     val saveDynamicFallback: (com.android.purebilibili.data.model.response.DynamicItem) -> Unit = { item ->

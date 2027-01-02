@@ -754,9 +754,16 @@ internal fun BangumiPlayerView(
                                 playerInteractionSettings.setSystemBrightnessEnabled
                             ) {
                                 val finalBrightness = currentBrightness.coerceIn(0f, 1f)
+                                val hostWindow = (context as? Activity)?.window
                                 scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                                    com.android.purebilibili.core.util.SystemBrightnessController
-                                        .writeSystemBrightnessFraction(context, finalBrightness)
+                                    val status = com.android.purebilibili.core.util.SystemBrightnessController
+                                        .writeSystemBrightnessFractionWithStatus(context, finalBrightness)
+                                    if (com.android.purebilibili.core.util.shouldClearWindowBrightnessOverrideAfterSystemWrite(status)) {
+                                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                            com.android.purebilibili.core.util.SystemBrightnessController
+                                                .clearWindowBrightnessOverride(hostWindow)
+                                        }
+                                    }
                                 }
                             }
                             if (
@@ -825,7 +832,8 @@ internal fun BangumiPlayerView(
                                         VideoGestureMode.Brightness -> {
                                             val windowBrightness = (context as? Activity)?.window?.attributes?.screenBrightness ?: -1f
                                             val initialBrightness = when {
-                                                windowBrightness >= 0f -> windowBrightness.coerceIn(0f, 1f)
+                                                windowBrightness >= 0f -> com.android.purebilibili.core.util.SystemBrightnessController
+                                                    .linearToSliderFraction(windowBrightness)
                                                 currentBrightness >= 0f -> currentBrightness.coerceIn(0f, 1f)
                                                 else -> com.android.purebilibili.core.util.SystemBrightnessController
                                                     .readSystemBrightnessFraction(context)
@@ -875,7 +883,8 @@ internal fun BangumiPlayerView(
                                     ) {
                                         (context as? Activity)?.window?.let { window ->
                                             val params = window.attributes
-                                            params.screenBrightness = newBrightness
+                                            params.screenBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                                                .sliderToWindowBrightness(newBrightness)
                                             window.attributes = params
                                         }
                                         lastAppliedBrightness = newBrightness
@@ -1869,7 +1878,8 @@ fun BangumiMiniProgressBar(
 }
 
 /**
- * 番剧画质选择菜单
+ * 番剧画质选择菜单（统一复用 [com.android.purebilibili.feature.video.ui.components.PlayerSelectionPopup]
+ * 以保持与视频播放器画质菜单一致的液态玻璃 / Miuix / MD3 浮层样式）。
  */
 @Composable
 fun BangumiQualityMenu(
@@ -1877,94 +1887,36 @@ fun BangumiQualityMenu(
     qualityIds: List<Int>,
     currentQualityId: Int,
     onQualitySelected: (Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    placement: com.android.purebilibili.feature.video.ui.components.PlayerListPopupPlacement =
+        com.android.purebilibili.feature.video.ui.components.PlayerListPopupPlacement.CENTER,
+    anchorBounds: androidx.compose.ui.unit.IntRect? = null,
 ) {
     val vipTag = stringResource(R.string.w12_vip)
-    fun getQualityTag(qn: Int): String? {
-        return when (qn) {
-            127, 126, 125, 120, 116, 112 -> vipTag
-            else -> null
-        }
+    fun getQualityTag(qn: Int): String? = when (qn) {
+        127, 126, 125, 120, 116, 112 -> vipTag
+        else -> null
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.5f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) { onDismiss() },
-        contentAlignment = Alignment.Center
+    com.android.purebilibili.feature.video.ui.components.PlayerSelectionPopup(
+        title = stringResource(R.string.w12_quality_select),
+        showTitle = false,
+        onDismissRequest = onDismiss,
+        placement = placement,
+        anchorBounds = anchorBounds,
     ) {
-        AppSurface(
-            modifier = Modifier
-                .widthIn(min = 200.dp, max = 280.dp)
-                .clip(AppShapes.container(ContainerLevel.Card))
-                .clickable(enabled = false) {},
-            color = AppSurfaceTokens.cardContainer(),
-            shape = AppShapes.container(ContainerLevel.Card),
-            tonalElevation = 8.dp
-        ) {
-            Column(modifier = Modifier.padding(vertical = 8.dp)) {
-                AppText(
-                    text = stringResource(R.string.w12_quality_select),
-                    color = AppContentColors.primaryText(),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                )
-                AppHorizontalDivider(color = AppSurfaceTokens.divider())
-
-                qualities.forEachIndexed { index, quality ->
-                    val qn = qualityIds.getOrNull(index) ?: 0
-                    val isSelected = qn == currentQualityId
-                    val tag = getQualityTag(qn)
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onQualitySelected(qn) }
-                            .background(if (isSelected) AppContentColors.accent().copy(alpha = 0.15f) else Color.Transparent)
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AppText(
-                            text = quality,
-                            color = if (isSelected) AppContentColors.link() else AppContentColors.primaryText(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                        )
-
-                        if (tag != null) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            AppSurface(
-                                color = AppContentColors.accent(),
-                                shape = AppShapes.container(ContainerLevel.Tag)
-                            ) {
-                                AppText(
-                                    text = tag,
-                                    color = AppContentColors.onAccent(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        if (isSelected) {
-                            AppIcon(
-                                Icons.Outlined.Check,
-                                contentDescription = null,
-                                tint = AppContentColors.accent(),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
+        qualities.forEachIndexed { index, quality ->
+            val qn = qualityIds.getOrNull(index) ?: 0
+            val isSelected = qn == currentQualityId
+            com.android.purebilibili.feature.video.ui.components.PlayerSelectionItem(
+                text = quality,
+                summary = getQualityTag(qn),
+                selected = isSelected,
+                index = index,
+                optionCount = qualities.size,
+                enabled = !isSelected,
+                onClick = { onQualitySelected(qn) },
+            )
         }
     }
 }

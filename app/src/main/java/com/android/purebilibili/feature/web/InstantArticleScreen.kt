@@ -216,7 +216,7 @@ internal fun InstantArticleContent(
                 },
                 actions = {
                     AppTextButton(onClick = onOpenOriginal) { AppText(stringResource(R.string.w15_web_open_orig)) }
-                    Box {
+                    com.android.purebilibili.core.ui.components.AppGlassMenuAnchor(onOpen = { menuExpanded = true }) {
                         AppIconButton(onClick = { menuExpanded = true }) {
                             AppIcon(
                                 rememberAppMoreIcon(),

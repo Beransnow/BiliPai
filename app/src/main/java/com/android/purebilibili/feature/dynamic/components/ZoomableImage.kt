@@ -38,9 +38,17 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
+import android.graphics.Bitmap
+import android.os.Build
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
+import coil3.BitmapImage
 import coil3.ImageLoader
 import com.android.purebilibili.core.ui.components.PageAwareAsyncImage
 import coil3.compose.asPainter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.sin
@@ -50,6 +58,128 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 internal const val ZOOMABLE_IMAGE_TAG = "zoomable_image"
+
+private const val TRANSPARENT_ALPHA_THRESHOLD = 250
+private val TransparentBackdropLightTileColor = Color(0xFFE6E8EC)
+private val TransparentBackdropDarkTileColor = Color(0xFFCFD4DC)
+
+internal fun shouldDrawTransparentImagePreviewBackdrop(
+    hasAlpha: Boolean,
+    hasTransparentPixel: Boolean,
+): Boolean = hasAlpha && hasTransparentPixel
+
+/**
+ * 稀疏采样检测图片是否存在实际透明像素：先快检四角与四边中点（绝大多数透明底图标 O(1) 命中），
+ * 再按最多 8×8 网格采样，避免扫描整张大图。
+ */
+internal fun detectTransparentPixelInSampleGrid(
+    width: Int,
+    height: Int,
+    alphaAt: (x: Int, y: Int) -> Int,
+): Boolean {
+    if (width <= 0 || height <= 0) return false
+    val lastX = width - 1
+    val lastY = height - 1
+    val midX = lastX / 2
+    val midY = lastY / 2
+    val fastPoints = intArrayOf(
+        0, 0,
+        lastX, 0,
+        0, lastY,
+        lastX, lastY,
+        midX, 0,
+        midX, lastY,
+        0, midY,
+        lastX, midY,
+    )
+    var i = 0
+    while (i < fastPoints.size) {
+        if (alphaAt(fastPoints[i], fastPoints[i + 1]) < TRANSPARENT_ALPHA_THRESHOLD) {
+            return true
+        }
+        i += 2
+    }
+    val cols = minOf(8, width)
+    val rows = minOf(8, height)
+    for (row in 0 until rows) {
+        val y = if (rows == 1) 0 else (row * lastY) / (rows - 1)
+        for (col in 0 until cols) {
+            val x = if (cols == 1) 0 else (col * lastX) / (cols - 1)
+            if (alphaAt(x, y) < TRANSPARENT_ALPHA_THRESHOLD) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+internal suspend fun detectCoilImageTransparency(image: coil3.Image?): Boolean {
+    val bitmap = (image as? BitmapImage)?.bitmap ?: return false
+    if (!bitmap.hasAlpha() || bitmap.width <= 0 || bitmap.height <= 0) return false
+    return withContext(Dispatchers.Default) {
+        val isHardware = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            bitmap.config == Bitmap.Config.HARDWARE
+        if (isHardware) {
+            val softwareCopy = runCatching {
+                bitmap.copy(Bitmap.Config.ARGB_8888, false)
+            }.getOrNull() ?: return@withContext false
+            try {
+                shouldDrawTransparentImagePreviewBackdrop(
+                    hasAlpha = softwareCopy.hasAlpha(),
+                    hasTransparentPixel = detectTransparentPixelInSampleGrid(
+                        width = softwareCopy.width,
+                        height = softwareCopy.height,
+                    ) { x, y -> android.graphics.Color.alpha(softwareCopy.getPixel(x, y)) },
+                )
+            } finally {
+                softwareCopy.recycle()
+            }
+        } else {
+            shouldDrawTransparentImagePreviewBackdrop(
+                hasAlpha = true,
+                hasTransparentPixel = detectTransparentPixelInSampleGrid(
+                    width = bitmap.width,
+                    height = bitmap.height,
+                ) { x, y -> android.graphics.Color.alpha(bitmap.getPixel(x, y)) },
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawTransparentPreviewCheckerboard(rect: Rect) {
+    if (rect.width <= 0f || rect.height <= 0f) return
+    clipRect(
+        left = rect.left,
+        top = rect.top,
+        right = rect.right,
+        bottom = rect.bottom,
+    ) {
+        drawRect(
+            color = TransparentBackdropLightTileColor,
+            topLeft = rect.topLeft,
+            size = rect.size,
+        )
+        val minTilePx = 10f * density
+        val maxSpanPx = maxOf(rect.width, rect.height)
+        val tilePx = maxOf(minTilePx, maxSpanPx / 32f)
+        val cols = kotlin.math.ceil(rect.width / tilePx).toInt().coerceAtMost(40)
+        val rows = kotlin.math.ceil(rect.height / tilePx).toInt().coerceAtMost(40)
+        val tileSize = androidx.compose.ui.geometry.Size(tilePx, tilePx)
+        for (row in 0 until rows) {
+            val top = rect.top + row * tilePx
+            val startCol = row and 1
+            var col = startCol
+            while (col < cols) {
+                drawRect(
+                    color = TransparentBackdropDarkTileColor,
+                    topLeft = Offset(rect.left + col * tilePx, top),
+                    size = tileSize,
+                )
+                col += 2
+            }
+        }
+    }
+}
 
 /** 双指缩放越界渐近橡皮筋解算：低于 1x 与高于 maxScale 均平滑增阻、永不硬撞死墙。 */
 internal fun resolveZoomableRubberBandScale(
@@ -200,6 +330,7 @@ fun ZoomableImage(
     initialImage: coil3.Image? = null,
     onImageDrawn: () -> Unit = {},
     onImageError: () -> Unit = {},
+    alignedOverlayContent: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null,
 ) {
     // Gesture coroutines outlive recomposition; always use the current host callbacks.
     val latestOnZoomChange by rememberUpdatedState(onZoomChange)
@@ -229,6 +360,11 @@ fun ZoomableImage(
     
     // 图片原始尺寸
     var imageSize by remember { mutableStateOf(initialImage?.let { IntSize(it.width, it.height) } ?: IntSize.Zero) }
+    var loadedCoilImage by remember(model, initialImage) { mutableStateOf<coil3.Image?>(initialImage) }
+    var hasTransparentBackground by remember(model) { mutableStateOf(false) }
+    LaunchedEffect(loadedCoilImage) {
+        hasTransparentBackground = detectCoilImageTransparency(loadedCoilImage)
+    }
     val imageContext = LocalContext.current
     val initialPainter = remember(initialImage, imageContext) { initialImage?.asPainter(imageContext) }
     val latestOnImageDrawn by rememberUpdatedState(onImageDrawn)
@@ -727,10 +863,6 @@ fun ZoomableImage(
                 .fillMaxSize()
                 .align(Alignment.Center)
                 .testTag(ZOOMABLE_IMAGE_TAG)
-                .drawWithContent {
-                    drawContent()
-                    if (drawableReady && imageSize.width > 0 && imageSize.height > 0) latestOnImageDrawn()
-                }
                 .graphicsLayer {
                     val rot = animatedRotationState.value
                     val fitScale = resolveZoomableImageRotationFitScale(
@@ -743,10 +875,27 @@ fun ZoomableImage(
                     rotationZ = rot
                     translationX = offsetX
                     translationY = offsetY
-            },
+                }
+                .drawWithContent {
+                    if (hasTransparentBackground) {
+                        val fitRect = resolveZoomableImageLocalDisplayRect(
+                            imageSize = imageSize,
+                            containerSize = containerSize,
+                            scale = 1f,
+                            offsetX = 0f,
+                            offsetY = 0f,
+                        )
+                        if (fitRect != null) {
+                            drawTransparentPreviewCheckerboard(fitRect)
+                        }
+                    }
+                    drawContent()
+                    if (drawableReady && imageSize.width > 0 && imageSize.height > 0) latestOnImageDrawn()
+                },
             onLoading = { drawableReady = it.painter != null },
             onSuccess = { state ->
                 drawableReady = true
+                loadedCoilImage = state.result.image
                 val originalSize = state.painter.intrinsicSize
                 if (originalSize.width > 0 && originalSize.height > 0) {
                     imageSize = IntSize(originalSize.width.toInt(), originalSize.height.toInt())
@@ -760,6 +909,27 @@ fun ZoomableImage(
             // 使用 Fit 模式确保初始完整显示
             contentScale = ContentScale.Fit
         )
+        if (alignedOverlayContent != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .align(Alignment.Center)
+                    .graphicsLayer {
+                        val rot = animatedRotationState.value
+                        val fitScale = resolveZoomableImageRotationFitScale(
+                            imageSize = imageSize,
+                            containerSize = containerSize,
+                            rotationDegrees = rot,
+                        )
+                        scaleX = scale * fitScale
+                        scaleY = scale * fitScale
+                        rotationZ = rot
+                        translationX = offsetX
+                        translationY = offsetY
+                    },
+                content = alignedOverlayContent,
+            )
+        }
         val isRotated = ((rotationDegrees % 360f) + 360f) % 360f > 0.5f
         if (originalImageUrl != null && originalQuality && !isRotated) {
             OriginalImageRegion(

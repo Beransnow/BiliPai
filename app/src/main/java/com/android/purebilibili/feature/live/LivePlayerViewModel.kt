@@ -1952,7 +1952,8 @@ class LivePlayerViewModel : ViewModel() {
                     LiveDanmakuItem(
                         text = localizedString(R.string.w12_live_dm_recalled, "有弹幕被撤回"),
                         uname = localizedString(R.string.w12_system, "系统"),
-                        idStr = action.id
+                        idStr = action.id,
+                        isSystem = true,
                     )
                 )
             }
@@ -1978,7 +1979,8 @@ class LivePlayerViewModel : ViewModel() {
             LiveDanmakuItem(
                 text = message,
                 uname = localizedString(R.string.w12_live_red_pocket, "红包"),
-                color = 0xFFB54A
+                color = 0xFFB54A,
+                isSystem = true,
             )
         )
         refreshLiveRedPocketInfo(currentRoomId)
@@ -2025,7 +2027,7 @@ class LivePlayerViewModel : ViewModel() {
             return
         }
         appendChatHistory(resolved)
-        if (!resolved.isSuperChat) _danmakuFlow.tryEmit(resolved)
+        if (shouldEmitLiveVideoDanmaku(resolved)) _danmakuFlow.tryEmit(resolved)
     }
 
     private fun appendChatHistory(item: LiveDanmakuItem) {

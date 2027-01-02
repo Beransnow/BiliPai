@@ -461,17 +461,16 @@ class LivePlaybackPolicyTest {
     }
 
     @Test
-    fun `auto mini retains ready and buffering live playback but respects exit preferences`() {
+    fun `auto mini retains ready and buffering live playback independently of video exit stop`() {
         for (state in listOf(Player.STATE_READY, Player.STATE_BUFFERING)) {
-            assertTrue(shouldAutoEnterLiveMiniPlayer(true, true, true, true, state, false))
-            assertFalse(shouldAutoEnterLiveMiniPlayer(false, true, true, true, state, false))
-            assertFalse(shouldAutoEnterLiveMiniPlayer(true, true, true, true, state, true))
-            assertFalse(shouldAutoEnterLiveMiniPlayer(true, true, false, true, state, false))
-            assertFalse(shouldAutoEnterLiveMiniPlayer(true, false, true, true, state, false))
-            assertFalse(shouldAutoEnterLiveMiniPlayer(true, true, true, false, state, false))
+            assertTrue(shouldAutoEnterLiveMiniPlayer(true, true, true, true, state))
+            assertFalse(shouldAutoEnterLiveMiniPlayer(false, true, true, true, state))
+            assertFalse(shouldAutoEnterLiveMiniPlayer(true, true, false, true, state))
+            assertFalse(shouldAutoEnterLiveMiniPlayer(true, false, true, true, state))
+            assertFalse(shouldAutoEnterLiveMiniPlayer(true, true, true, false, state))
         }
-        assertFalse(shouldAutoEnterLiveMiniPlayer(true, true, true, true, Player.STATE_IDLE, false))
-        assertFalse(shouldAutoEnterLiveMiniPlayer(true, true, true, true, Player.STATE_ENDED, false))
+        assertFalse(shouldAutoEnterLiveMiniPlayer(true, true, true, true, Player.STATE_IDLE))
+        assertFalse(shouldAutoEnterLiveMiniPlayer(true, true, true, true, Player.STATE_ENDED))
     }
 
     @Test

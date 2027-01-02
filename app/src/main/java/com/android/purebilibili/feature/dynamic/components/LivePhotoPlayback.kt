@@ -4,40 +4,34 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import com.android.purebilibili.core.player.withDynamicScheduling
-import com.android.purebilibili.feature.video.state.withCompactPreviewLoadControl
 import androidx.media3.ui.PlayerView
 import com.android.purebilibili.R
-import com.android.purebilibili.core.ui.components.AppText
-import com.android.purebilibili.core.ui.components.AppTextButton
-import androidx.compose.ui.res.stringResource
+import com.android.purebilibili.core.player.withDynamicScheduling
+import com.android.purebilibili.feature.video.state.withCompactPreviewLoadControl
 
 internal fun normalizeLivePhotoVideoUrl(value: String?): String? {
     val url = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -49,10 +43,15 @@ internal fun normalizeLivePhotoVideoUrl(value: String?): String? {
     }
 }
 
+internal fun shouldLivePhotoAutoResume(
+    isPlaying: Boolean,
+    isLifecycleResumed: Boolean,
+): Boolean = isPlaying && isLifecycleResumed
+
 private const val BROWSER_USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
-/** A looping live photo video above the still image; uses a TextureView for Compose transforms. */
+/** A looping live photo video aligned with the still image; uses a TextureView for Compose transforms and never intercepts gestures. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun LivePhotoPlayback(
@@ -60,14 +59,22 @@ internal fun LivePhotoPlayback(
     modifier: Modifier = Modifier,
     isPlaying: Boolean = true,
     isMuted: Boolean = false,
+    retryTrigger: Int = 0,
     playerRef: ((Player?) -> Unit)? = null,
-    onClick: (() -> Unit)? = null,
-    onLongPress: (() -> Unit)? = null,
+    onErrorStateChanged: ((Boolean) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestOnErrorStateChanged by rememberUpdatedState(onErrorStateChanged)
     var hasFrame by remember(videoUrl) { mutableStateOf(false) }
     var failed by remember(videoUrl) { mutableStateOf(false) }
+    val audioAttributes = remember {
+        AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+    }
     val player = remember(context, videoUrl) {
         val http = com.android.purebilibili.core.player.PlaybackHttpDataSourceFactory.create(
             headers = mapOf(
@@ -78,11 +85,15 @@ internal fun LivePhotoPlayback(
         ExoPlayer.Builder(context)
             .withCompactPreviewLoadControl()
             .withDynamicScheduling()
+            .setAudioAttributes(audioAttributes, !isMuted)
             .setMediaSourceFactory(DefaultMediaSourceFactory(http))
             .build().apply {
                 volume = if (isMuted) 0f else 1f
                 repeatMode = Player.REPEAT_MODE_ALL
             }
+    }
+    LaunchedEffect(failed, videoUrl) {
+        latestOnErrorStateChanged?.invoke(failed)
     }
     DisposableEffect(player, lifecycle) {
         val listener = object : Player.Listener {
@@ -104,16 +115,22 @@ internal fun LivePhotoPlayback(
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 player.pause()
             } else if (event == Lifecycle.Event.ON_RESUME) {
-                player.play()
+                if (shouldLivePhotoAutoResume(isPlaying = latestIsPlaying, isLifecycleResumed = true)) {
+                    player.play()
+                }
             }
         }
         player.addListener(listener)
         lifecycle.addObserver(observer)
         player.setMediaItem(MediaItem.fromUri(videoUrl))
         player.prepare()
-        player.playWhenReady = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        player.playWhenReady = shouldLivePhotoAutoResume(
+            isPlaying = latestIsPlaying,
+            isLifecycleResumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),
+        )
         playerRef?.invoke(player)
         onDispose {
+            latestOnErrorStateChanged?.invoke(false)
             playerRef?.invoke(null)
             lifecycle.removeObserver(observer)
             player.removeListener(listener)
@@ -121,24 +138,27 @@ internal fun LivePhotoPlayback(
         }
     }
     LaunchedEffect(player, isPlaying) {
-        if (isPlaying) {
+        if (shouldLivePhotoAutoResume(isPlaying, lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))) {
             player.play()
         } else {
             player.pause()
         }
     }
     LaunchedEffect(player, isMuted) {
+        player.setAudioAttributes(audioAttributes, !isMuted)
         player.volume = if (isMuted) 0f else 1f
     }
-    Box(
-        modifier = modifier
-            .pointerInput(videoUrl, onClick, onLongPress) {
-                detectTapGestures(
-                    onTap = { onClick?.invoke() },
-                    onLongPress = { onLongPress?.invoke() }
-                )
+    LaunchedEffect(player, retryTrigger) {
+        if (retryTrigger > 0) {
+            failed = false
+            player.seekTo(0)
+            player.prepare()
+            if (shouldLivePhotoAutoResume(latestIsPlaying, lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))) {
+                player.play()
             }
-    ) {
+        }
+    }
+    Box(modifier = modifier) {
         AndroidView(
             factory = { viewContext ->
                 val playerView = (LayoutInflater.from(viewContext).inflate(R.layout.live_photo_player, null) as PlayerView).apply {
@@ -161,18 +181,5 @@ internal fun LivePhotoPlayback(
                 (container as? ViewGroup)?.removeAllViews()
             },
         )
-        if (failed) {
-            AppTextButton(
-                onClick = {
-                    failed = false
-                    player.seekTo(0)
-                    player.prepare()
-                    player.play()
-                },
-                modifier = Modifier.align(Alignment.BottomStart).padding(16.dp),
-            ) {
-                AppText(stringResource(R.string.w11_live_load_failed_tap_retry), color = Color.White)
-            }
-        }
     }
 }

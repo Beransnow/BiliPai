@@ -71,6 +71,25 @@ internal class LiveRoomPanels(
         showSendDanmakuSheet = false
         showEmoticonSheet = false
     }
+
+    fun dismissForPip() {
+        closeInput()
+        controlMenuOpen = false
+        medalVisible.value = false
+        showDanmakuSettingsDialog = false
+        showPlayerInfoDialog = false
+        showShutdownTimerDialog = false
+        showUnfollowConfirmDialog = false
+        showContributionRankSheet = false
+        showMoreRoomsSheet = false
+        showShareMessageSheet = false
+        fansPanelUrl = null
+        showBlockDialog = false
+        showVolumeDialog = false
+        showPlaybackPreferences = false
+        showStreamSourceSheet = false
+        reportTarget = null
+    }
 }
 
 @Composable

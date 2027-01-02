@@ -3166,9 +3166,22 @@ private fun SpaceContent(
                                         }),
                                         modifier = rememberSystemWindowControlNeighborModifier(),
                                     ) {
-                                        Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            AppText(selectedContributionTab.filters.firstOrNull { it.meta == state.opusFilter }?.text ?: stringResource(R.string.pm_spc_all_opus))
-                                            AppIcon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.pm_spc_opus_filter))
+                                        Row(
+                                            modifier = Modifier.padding(vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            AppText(
+                                                text = selectedContributionTab.filters.firstOrNull { it.meta == state.opusFilter }?.text
+                                                    ?: stringResource(R.string.pm_spc_all_opus),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                            )
+                                            AppIcon(
+                                                imageVector = Icons.Outlined.MoreVert,
+                                                contentDescription = stringResource(R.string.pm_spc_opus_filter),
+                                                modifier = Modifier.size(16.dp),
+                                                tint = AppContentColors.secondaryText(),
+                                            )
                                         }
                                     }
                                 }

@@ -189,7 +189,23 @@ internal fun ShareImagePreviewSheet(document: ShareImageDocument, onDismiss: () 
                             .verticalScroll(scroll, enabled = previewActive),
                     ) {
                         if (selected != null && painter != null) {
-                            val ratio = remember(selected) { shareImageAspectRatio(selected) }
+                            val intrinsicRatio = painter.intrinsicSize.let { size ->
+                                if (size.width.isFinite() && size.height.isFinite() && size.width > 0f && size.height > 0f) {
+                                    size.width / size.height
+                                } else null
+                            }
+                            val fallbackRatio by androidx.compose.runtime.produceState<Float?>(
+                                initialValue = null,
+                                key1 = selected,
+                                key2 = intrinsicRatio != null,
+                            ) {
+                                value = if (intrinsicRatio != null) {
+                                    intrinsicRatio
+                                } else {
+                                    withContext(Dispatchers.IO) { shareImageAspectRatio(selected) }
+                                }
+                            }
+                            val ratio = intrinsicRatio ?: fallbackRatio ?: 1f
                             Image(
                                 painter,
                                 stringResource(R.string.w15_shr_img_scroll_cd_fmt, files.indexOf(selected) + 1),

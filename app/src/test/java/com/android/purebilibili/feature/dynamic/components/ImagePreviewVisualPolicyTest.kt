@@ -135,4 +135,30 @@ class ImagePreviewVisualPolicyTest {
         assertEquals("0:https://example.com/banner.jpg", keys[0])
         assertEquals("1:https://example.com/banner.jpg", keys[1])
     }
+
+    @Test
+    fun `transparent png with dark foreground triggers preview checkerboard backdrop`() {
+        assertTrue(
+            shouldDrawTransparentImagePreviewBackdrop(
+                hasAlpha = true,
+                hasTransparentPixel = detectTransparentPixelInSampleGrid(64, 64) { x, y ->
+                    if (x in 16..48 && y in 16..48) 255 else 0
+                },
+            )
+        )
+        assertEquals(
+            false,
+            shouldDrawTransparentImagePreviewBackdrop(
+                hasAlpha = true,
+                hasTransparentPixel = detectTransparentPixelInSampleGrid(64, 64) { _, _ -> 255 },
+            )
+        )
+        assertEquals(
+            false,
+            shouldDrawTransparentImagePreviewBackdrop(
+                hasAlpha = false,
+                hasTransparentPixel = true,
+            )
+        )
+    }
 }

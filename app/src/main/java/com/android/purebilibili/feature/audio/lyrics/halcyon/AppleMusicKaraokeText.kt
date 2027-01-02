@@ -1,6 +1,8 @@
 package com.android.purebilibili.feature.audio.lyrics.halcyon
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import com.android.purebilibili.core.ui.motion.AppMotionEasing
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
@@ -190,12 +192,22 @@ internal fun TimedLyricText(
     val fullTrailBreath = HalcyonLyricSettings.appleMusicLyricsFullTrailBreath
     val hdrHighlightEnabled = HalcyonLyricSettings.lyricHdrHighlightEnabled
     val resolvedPositionState = positionMsState ?: rememberUpdatedState(positionMs)
+    val reduceMotion = LocalSystemReduceMotion.current
+    val activeBlend = animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (reduceMotion) 0 else 220,
+            easing = AppMotionEasing.M1Standard
+        ),
+        label = "appleLyricsActiveBlend"
+    )
     val content: @Composable () -> Unit = {
         timedWords.forEachIndexed { index, renderWord ->
             AppleMusicKaraokeWord(
                 renderWord = renderWord,
                 positionMs = resolvedPositionState,
                 active = active,
+                activeBlend = activeBlend,
                 baseStyle = lyricStyle,
                 contentColor = contentColor,
                 wordLiftEnabled = wordLiftEnabled,
@@ -369,6 +381,7 @@ private fun AppleMusicKaraokeWord(
     renderWord: AppleMusicRenderWord,
     positionMs: State<Long>,
     active: Boolean,
+    activeBlend: State<Float>,
     baseStyle: TextStyle,
     contentColor: Color,
     wordLiftEnabled: Boolean,
@@ -388,6 +401,7 @@ private fun AppleMusicKaraokeWord(
     onLongPress: (() -> Unit)? = null
 ) {
     val word = renderWord.word
+    val liftState = remember { KaraokeLiftState() }
     val rubyContent: @Composable () -> Unit = {
         if (ruby.isNotBlank() && rubyStyle != null) {
             val tracking = when {
@@ -430,10 +444,21 @@ private fun AppleMusicKaraokeWord(
             // floating vocal feel. Reading the clock inside the layer block keeps the lift on the
             // layer phase, so a 20-word line no longer recomposes 20 subtrees per frame.
             .graphicsLayer {
+                val blend = activeBlend.value
+                val liftProgress = if (active) {
+                    renderWord.karaokeProgress(positionMs.value, true).also {
+                        liftState.lastProgress = it
+                    }
+                } else if (blend > 0.001f) {
+                    liftState.lastProgress * blend
+                } else {
+                    liftState.lastProgress = 0f
+                    0f
+                }
                 translationY = -appleMusicKaraokeLiftPx(
                     wordLiftEnabled = wordLiftEnabled,
                     textSizePx = baseStyle.fontSize.toPx(),
-                    progress = renderWord.karaokeProgress(positionMs.value, active),
+                    progress = liftProgress,
                     wordLiftScale = wordLiftScale
                 )
                 transformOrigin = TransformOrigin(0.5f, if (rubyBelow) 0f else 1f)
@@ -444,6 +469,7 @@ private fun AppleMusicKaraokeWord(
             renderWord = renderWord,
             positionMs = positionMs,
             active = active,
+            activeBlend = activeBlend,
             baseStyle = baseStyle,
             contentColor = contentColor,
             sustainGlowScale = sustainGlowScale,
@@ -459,9 +485,14 @@ private fun AppleMusicKaraokeWord(
     }
 }
 
+private class KaraokeLiftState {
+    var lastProgress: Float = 0f
+}
+
 /** Holds the last measured paragraph so the draw phase can reuse it without re-laying out text. */
 private class KaraokeGlyphLayout {
     var value: TextLayoutResult? = null
+    var lastSweepProgress: Float = 0f
 }
 
 /**
@@ -479,6 +510,7 @@ private fun AppleMusicKaraokeGlyphs(
     renderWord: AppleMusicRenderWord,
     positionMs: State<Long>,
     active: Boolean,
+    activeBlend: State<Float>,
     baseStyle: TextStyle,
     contentColor: Color,
     sustainGlowScale: Float,
@@ -518,7 +550,25 @@ private fun AppleMusicKaraokeGlyphs(
         modifier = Modifier.drawBehind {
             val layout = cache.value ?: return@drawBehind
             val clock = positionMs.value
-            val progress = renderWord.karaokeProgress(clock, active)
+            val blend = activeBlend.value
+            val wordWidth = layout.size.width.toFloat().coerceAtLeast(1f)
+            val fontSizePx = baseStyle.fontSize.toPx().coerceAtLeast(1f)
+            val feather = karaokeTrailFeather(
+                fullTrailBreath = fullTrailBreath,
+                wordWidthPx = wordWidth,
+                fontSizePx = fontSizePx
+            )
+            val sweepProgress = if (active) {
+                renderWord.karaokeSweepProgress(clock, true, feather).also {
+                    cache.lastSweepProgress = it
+                }
+            } else if (blend > 0.001f) {
+                cache.lastSweepProgress
+            } else {
+                cache.lastSweepProgress = 0f
+                0f
+            }
+            val progress = sweepProgress.coerceIn(0f, 1f)
             if (outlineColor != null && outlineWidth > 0f) {
                 drawText(
                     textLayoutResult = layout,
@@ -537,13 +587,8 @@ private fun AppleMusicKaraokeGlyphs(
                     )
                 )
             }
-            val glow = renderWord.sustainGlowAlpha(clock, active) * effectiveSustainGlowScale.coerceIn(0f, glowCap)
-            val fontSizePx = baseStyle.fontSize.toPx().coerceAtLeast(1f)
-            val feather = karaokeTrailFeather(
-                fullTrailBreath = fullTrailBreath,
-                wordWidthPx = layout.size.width.toFloat().coerceAtLeast(1f),
-                fontSizePx = fontSizePx
-            )
+            val glow = renderWord.sustainGlowAlpha(clock, active) *
+                effectiveSustainGlowScale.coerceIn(0f, glowCap) * blend
             // QZ trail has no metallic travelling sheen — keep sheen only on the default path.
             val trailSheenGlow = if (fullTrailBreath) 0f else glow
 
@@ -574,20 +619,24 @@ private fun AppleMusicKaraokeGlyphs(
                     blurRadius = 6f * glowAlpha
                 )
             }
-            val wordWidth = layout.size.width.toFloat().coerceAtLeast(1f)
+            val effectiveFillAlpha = (baseAlpha * blend).coerceIn(0f, 1f)
             val fillColor = if (useRainbow) {
-                karaokeRainbowColor(0.5f, baseAlpha).withHdrHighlightBoost(hdrHighlightEnabled)
+                karaokeRainbowColor(0.5f, effectiveFillAlpha).withHdrHighlightBoost(hdrHighlightEnabled)
             } else {
-                bright.withHdrHighlightBoost(hdrHighlightEnabled && active)
+                bright.copy(alpha = effectiveFillAlpha).withHdrHighlightBoost(hdrHighlightEnabled && active)
             }
             val rainbowAlpha = if (hdrHighlightEnabled) {
-                (baseAlpha * LyricHdrBrightnessRatio).coerceAtMost(1f)
+                (effectiveFillAlpha * LyricHdrBrightnessRatio).coerceAtMost(1f)
             } else {
-                baseAlpha
+                effectiveFillAlpha
             }
+            val fullyFilledThreshold = 1f + feather
             when {
-                progress <= 0f -> drawText(textLayoutResult = layout, color = dim)
-                progress >= 1f -> {
+                sweepProgress <= 0f || blend <= 0.001f -> drawText(textLayoutResult = layout, color = dim)
+                sweepProgress >= fullyFilledThreshold -> {
+                    if (blend < 0.999f) {
+                        drawText(textLayoutResult = layout, color = dim)
+                    }
                     if (useRainbow) {
                         drawText(
                             textLayoutResult = layout,
@@ -608,14 +657,14 @@ private fun AppleMusicKaraokeGlyphs(
                 }
                 else -> {
                     drawText(textLayoutResult = layout, color = dim)
-                    // A real alpha gradient rather than a hard clip: the sweep keeps its soft
-                    // feathered edge while the dim glyph stays legible underneath it.
+                    // A continuous feathered wavefront that spans across adjacent single-character
+                    // units rather than snapping at character boundaries.
                     drawText(
                         textLayoutResult = layout,
                         brush = if (useRainbow) {
                             Brush.horizontalGradient(
                                 colorStops = karaokeRainbowFillStops(
-                                    progress = progress,
+                                    progress = sweepProgress,
                                     baseAlpha = rainbowAlpha,
                                     isRtl = isRtl,
                                     feather = feather
@@ -626,7 +675,7 @@ private fun AppleMusicKaraokeGlyphs(
                         } else {
                             Brush.horizontalGradient(
                                 colorStops = karaokeFillStops(
-                                    progress,
+                                    sweepProgress,
                                     fillColor,
                                     isRtl,
                                     feather,
@@ -641,7 +690,7 @@ private fun AppleMusicKaraokeGlyphs(
                     // A narrow material sheen follows the karaoke edge. Reserve it for an actual
                     // held note: on every short syllable a second moving highlight reads as two
                     // independent progress bars. Trail ON keeps sheen off (QZ path).
-                    if (trailSheenGlow > 0.05f) {
+                    if (trailSheenGlow > 0.05f && progress < 1f) {
                         drawText(
                             textLayoutResult = layout,
                             brush = Brush.horizontalGradient(
@@ -701,13 +750,34 @@ private fun AppleMusicRenderWord.karaokeProgress(positionMs: Long, active: Boole
     }
 
 /**
- * Soft trailing feather ≈ 2–3 English letters as a fraction of em.
- * Latin advance ≈ 0.5em, so 2.5 letters ≈ 1.25em at the active lyric font size.
+ * Unclamped karaoke sweep progress in `0f..(1f + feather)`.
+ * Keeps the feathered trailing edge continuous across adjacent single-character CJK words
+ * instead of snapping a completed character to 100% solid white while the next character is 0%.
+ */
+private fun AppleMusicRenderWord.karaokeSweepProgress(
+    positionMs: Long,
+    active: Boolean,
+    feather: Float
+): Float {
+    if (!active || positionMs <= word.startMs) return 0f
+    val duration = (word.endMs - word.startMs).coerceAtLeast(1L)
+    if (positionMs <= word.endMs) {
+        return ((positionMs - word.startMs).toFloat() / duration).coerceIn(0f, 1f)
+    }
+    val soft = feather.coerceAtLeast(0.05f)
+    val tailDurationMs = (duration * soft).toLong().coerceIn(140L, 320L)
+    val tailFraction = ((positionMs - word.endMs).toFloat() / tailDurationMs).coerceIn(0f, 1f)
+    return 1f + soft * tailFraction
+}
+
+/**
+ * Soft trailing feather ≈ 2.5–3 Latin letters (≈ 1.45 CJK characters) as a fraction of em.
  */
 internal const val QzKaraokeSoftEdgeChars = 2.5f
 internal const val QzKaraokeLatinAdvanceEm = 0.5f
 /** Soft-edge width in em (= SoftEdgeChars × LatinAdvanceEm). */
 internal const val QzKaraokeSoftEdgeEm = QzKaraokeSoftEdgeChars * QzKaraokeLatinAdvanceEm
+internal const val DefaultKaraokeSoftEdgeEm = 1.45f
 /** Unsung dim when experimental QZ-style trail is on (raised from 0.20 toward video match). */
 internal const val QzKaraokeDimAlphaFactor = 0.35f
 internal const val DefaultKaraokeDimAlphaFactor = 0.36f
@@ -715,22 +785,21 @@ internal const val DefaultKaraokeFeather = 0.15f
 
 /**
  * Trail feather width as a fraction of the painted span.
- * When [fullTrailBreath] is on: character-relative soft edge (~2.5 Latin letters / ~1.25em)
- * trailing behind progress (not centered).
+ * Scales relative to [fontSizePx] so single CJK characters and multi-letter Latin words share
+ * the same smooth physical transition width across character boundaries.
  */
 internal fun karaokeTrailFeather(
     fullTrailBreath: Boolean,
     wordWidthPx: Float,
     fontSizePx: Float = 0f
 ): Float {
-    if (!fullTrailBreath) return DefaultKaraokeFeather
+    val edgeEm = if (fullTrailBreath) QzKaraokeSoftEdgeEm else DefaultKaraokeSoftEdgeEm
     val softPx = if (fontSizePx > 0f) {
-        fontSizePx * QzKaraokeSoftEdgeEm
+        fontSizePx * edgeEm
     } else {
-        // Unit-test fallback when font size is omitted: ~2.5 letters at a mid AM lyric size.
-        40f * QzKaraokeSoftEdgeEm
+        40f * edgeEm
     }
-    return (softPx / wordWidthPx.coerceAtLeast(1f)).coerceIn(0.12f, 0.72f)
+    return (softPx / wordWidthPx.coerceAtLeast(1f)).coerceIn(0.22f, 2.2f)
 }
 
 
@@ -804,34 +873,41 @@ internal fun karaokeRainbowFillStops(
     isRtl: Boolean,
     feather: Float = DefaultKaraokeFeather
 ): Array<Pair<Float, Color>> {
-    val soft = feather.coerceIn(0.05f, 0.85f)
+    val soft = feather.coerceIn(0.05f, 2.5f)
     val leading = karaokeRainbowColor(0.15f, baseAlpha)
     val mid = karaokeRainbowColor(0.5f, baseAlpha)
     val edge = karaokeRainbowColor(0.85f, baseAlpha)
+    val alpha0 = (progress / soft).coerceIn(0f, 1f)
+    val alpha1 = ((progress - 1f) / soft).coerceIn(0f, 1f)
+    val solidEnd = progress - soft
+    val fadeEnd = progress
     return if (isRtl) {
-        arrayOf(
-            0f to Color.Transparent,
-            (1f - progress).coerceAtLeast(0f) to Color.Transparent,
-            (1f - (progress - soft * 0.45f)).coerceIn(0f, 1f) to edge,
-            (1f - (progress - soft)).coerceIn(0f, 1f) to mid,
-            1f to leading
-        )
+        buildList {
+            add(0f to edge.copy(alpha = edge.alpha * alpha1))
+            val rtlFade = 1f - fadeEnd
+            if (rtlFade > 0.001f && rtlFade < 0.999f) add(rtlFade to Color.Transparent)
+            val rtlMid = 1f - (progress - soft * 0.45f)
+            if (rtlMid > 0.001f && rtlMid < 0.999f) add(rtlMid to edge)
+            val rtlSolid = 1f - solidEnd
+            if (rtlSolid > 0.001f && rtlSolid < 0.999f) add(rtlSolid to mid)
+            add(1f to leading.copy(alpha = leading.alpha * alpha0))
+        }.sortedBy { it.first }.toTypedArray()
     } else {
-        arrayOf(
-            0f to leading,
-            (progress - soft).coerceAtLeast(0f) to mid,
-            (progress - soft * 0.45f).coerceAtLeast(0f) to edge,
-            progress to Color.Transparent,
-            1f to Color.Transparent
-        )
+        buildList {
+            add(0f to leading.copy(alpha = leading.alpha * alpha0))
+            if (solidEnd > 0.001f && solidEnd < 0.999f) add(solidEnd to mid)
+            val midStop = progress - soft * 0.45f
+            if (midStop > 0.001f && midStop < 0.999f) add(midStop to edge)
+            if (fadeEnd > 0.001f && fadeEnd < 0.999f) add(fadeEnd to Color.Transparent)
+            add(1f to edge.copy(alpha = edge.alpha * alpha1))
+        }.sortedBy { it.first }.toTypedArray()
     }
 }
 
 /**
  * Karaoke fill color stops.
- * Default / experimental trail: all-behind soft edge of [feather] (soft zone trails progress).
- * [qzCentered]: legacy soft zone centered on progress (half ahead / half behind) with
- * expanded domain so the edge fully clears at 0 and 1 — unused by the trail toggle.
+ * Evaluates a continuous feathered wave across `[0f, 1f + feather]` so adjacent single-character
+ * words blend smoothly across glyph boundaries with no hard vertical cut.
  */
 internal fun karaokeFillStops(
     progress: Float,
@@ -840,22 +916,28 @@ internal fun karaokeFillStops(
     feather: Float = DefaultKaraokeFeather,
     qzCentered: Boolean = false
 ): Array<Pair<Float, Color>> {
-    val soft = feather.coerceIn(0.05f, 0.85f)
+    val soft = feather.coerceIn(0.05f, 2.5f)
     if (!qzCentered) {
+        val alpha0 = (progress / soft).coerceIn(0f, 1f)
+        val alpha1 = ((progress - 1f) / soft).coerceIn(0f, 1f)
+        val solidEnd = progress - soft
+        val fadeEnd = progress
         return if (isRtl) {
-            arrayOf(
-                0f to Color.Transparent,
-                (1f - progress).coerceAtLeast(0f) to Color.Transparent,
-                (1f - (progress - soft)).coerceIn(0f, 1f) to bright,
-                1f to bright
-            )
+            buildList {
+                add(0f to bright.copy(alpha = bright.alpha * alpha1))
+                val rtlFade = 1f - fadeEnd
+                if (rtlFade > 0.001f && rtlFade < 0.999f) add(rtlFade to Color.Transparent)
+                val rtlSolid = 1f - solidEnd
+                if (rtlSolid > 0.001f && rtlSolid < 0.999f) add(rtlSolid to bright)
+                add(1f to bright.copy(alpha = bright.alpha * alpha0))
+            }.sortedBy { it.first }.toTypedArray()
         } else {
-            arrayOf(
-                0f to bright,
-                (progress - soft).coerceAtLeast(0f) to bright,
-                progress to Color.Transparent,
-                1f to Color.Transparent
-            )
+            buildList {
+                add(0f to bright.copy(alpha = bright.alpha * alpha0))
+                if (solidEnd > 0.001f && solidEnd < 0.999f) add(solidEnd to bright)
+                if (fadeEnd > 0.001f && fadeEnd < 0.999f) add(fadeEnd to Color.Transparent)
+                add(1f to bright.copy(alpha = bright.alpha * alpha1))
+            }.sortedBy { it.first }.toTypedArray()
         }
     }
     // QZ: softNorm = min(100/w,1); center = ((1+soft)*p) - soft/2; solid..dim = center ± soft/2

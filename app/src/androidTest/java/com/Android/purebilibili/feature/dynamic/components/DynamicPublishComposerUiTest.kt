@@ -84,11 +84,11 @@ class DynamicPublishComposerUiTest(private val style: AppUiStyle, private val gl
         }
         val editor = rule.onNode(hasSetTextAction())
         editor.performTextReplacement("第一次")
-        rule.onNodeWithText(forward).performScrollTo().performTouchInput { click() }
+        rule.onNodeWithText(forward).performTouchInput { click() }
         rule.runOnIdle { assertEquals(Triple("第一次", false, "第一次"), submissions.single()) }
         editor.performTextReplacement("改好后")
         rule.onNode(isToggleable()).performClick()
-        rule.onNodeWithText(forward).performScrollTo().performTouchInput { click() }
+        rule.onNodeWithText(forward).performTouchInput { click() }
         rule.runOnIdle {
             assertEquals(2, submissions.size)
             assertEquals(Triple("改好后", true, "改好后"), submissions.last())

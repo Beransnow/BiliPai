@@ -663,9 +663,20 @@ class SponsorBlockPlugin : BuiltinPlugin, PlayerPluginApi {
                 )
             }
 
+            var isSharingInsight by remember { mutableStateOf(false) }
             SponsorBlockInsightPanel(
                 summary = insightSummary,
-                onShareClick = { shareSponsorBlockInsightImage(context, insightSummary) },
+                onShareClick = {
+                    if (isSharingInsight) return@SponsorBlockInsightPanel
+                    isSharingInsight = true
+                    scope.launch {
+                        try {
+                            shareSponsorBlockInsightImage(context, insightSummary)
+                        } finally {
+                            isSharingInsight = false
+                        }
+                    }
+                },
                 onClearHistory = {
                     scope.launch {
                         SponsorBlockInsightStore.clearRecords(context)
@@ -1500,22 +1511,28 @@ private fun SponsorBlockCategorySettingsSection(
     }
 }
 
-private fun shareSponsorBlockInsightImage(
+private suspend fun shareSponsorBlockInsightImage(
     context: Context,
     summary: SponsorBlockInsightSummary
 ) {
-    runCatching {
-        val bitmap = buildSponsorBlockInsightBitmap(summary)
-        val shareDir = File(context.cacheDir, "shared_images").apply { mkdirs() }
-        val shareFile = File(shareDir, "sponsor_block_insight.png")
-        FileOutputStream(shareFile).use { output ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+    try {
+        val uri = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val bitmap = buildSponsorBlockInsightBitmap(summary)
+            try {
+                val shareDir = File(context.cacheDir, "shared_images").apply { mkdirs() }
+                val shareFile = File(shareDir, "sponsor_block_insight.png")
+                FileOutputStream(shareFile).use { output ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+                }
+                FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    shareFile
+                )
+            } finally {
+                bitmap.recycle()
+            }
         }
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            shareFile
-        )
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "image/png"
             putExtra(Intent.EXTRA_STREAM, uri)
@@ -1525,7 +1542,9 @@ private fun shareSponsorBlockInsightImage(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(Intent.createChooser(intent, context.getString(R.string.w15_sb_share_chooser)))
-    }.onFailure { error ->
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
         Logger.e(TAG, "分享空降助手统计图片失败: ${error.message}")
         AppStatusPillBus.showOrToast(context, context.getString(R.string.w15_share_img_failed))
     }

@@ -150,6 +150,18 @@ internal fun shouldFinalizeHistoryDeleteSession(
     )
 }
 
+/**
+ * 确认删除弹窗关闭的当帧，宿主窗口尚未立刻拿回 windowFocus，此时不能立即终止消散会话；
+ * 仅在页面被上层路由覆盖、页签失活或宿主退后台时立即收口并提交删除。
+ */
+internal fun shouldFinalizeHistoryDeleteSessionForSurface(
+    entryVisible: Boolean,
+    pageAllowed: Boolean,
+    resumed: Boolean,
+): Boolean {
+    return !entryVisible || !pageAllowed || !resumed
+}
+
 internal fun resolveHistoryPauseActionLabel(isHistoryPaused: Boolean): String {
     return if (isHistoryPaused) localizedString(R.string.w13_history_resume_record, "继续记录") else localizedString(R.string.w13_history_pause_record, "暂停记录")
 }

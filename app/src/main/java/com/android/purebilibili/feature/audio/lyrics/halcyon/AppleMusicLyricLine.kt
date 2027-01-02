@@ -221,9 +221,10 @@ internal fun AppleMusicLyricLine(
     // focus transition recompose the row and rebuild its TextStyles, which re-lays out every
     // glyph of every visible line -- the source of the ~300 ms frames when the active line moves.
     // Read inside graphicsLayer instead so the transition only invalidates the layer.
+    val reduceMotion = com.android.purebilibili.core.ui.LocalSystemReduceMotion.current
     val scale = animateFloatAsState(
         targetValue = if (active) 1f else 0.91f,
-        animationSpec = tween(durationMillis = 140, easing = AppMotionEasing.M1Standard),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 240, easing = AppMotionEasing.M1Standard),
         label = "appleLyricsScale"
     )
     val lineAlpha = animateFloatAsState(
@@ -231,7 +232,7 @@ internal fun AppleMusicLyricLine(
             active || paused -> 1f
             else -> (0.24f - abs(distance) * 0.025f).coerceAtLeast(0.13f)
         },
-        animationSpec = tween(durationMillis = 120, easing = AppMotionEasing.M1Standard),
+        animationSpec = tween(durationMillis = if (reduceMotion) 0 else 220, easing = AppMotionEasing.M1Standard),
         label = "appleLyricsAlpha"
     )
     val primaryStyle = TextStyle(

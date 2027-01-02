@@ -1,6 +1,7 @@
 package com.android.purebilibili.core.network.grpc
 
 import com.android.purebilibili.data.model.response.DynamicDesc
+import com.android.purebilibili.data.model.response.DynamicFoldUser
 import com.android.purebilibili.data.model.response.DynamicInteractionItem
 import com.android.purebilibili.data.model.response.DynamicInteractionModule
 import com.android.purebilibili.data.model.response.EmojiInfo
@@ -107,10 +108,19 @@ private fun parseCommentPreviewInteraction(bytes: ByteArray, cardId: String): Dy
     if (itemId.isNotEmpty() && itemId != cardId) return null
     val nodes = ArrayList<RichTextNode>()
     val params = LinkedHashMap<String, String>()
+    val faces = ArrayList<DynamicFoldUser>()
     for (field in fields) {
         if (field.wireType != ProtoWire.WIRE_LENGTH_DELIMITED) continue
         when (field.number) {
             2 -> nodes += parseCommentPreviewDescription(field.bytes)
+            7 -> {
+                val faceFields = ProtoWire.parseFields(field.bytes)
+                val faceUrl = faceFields.previewText(2)
+                val faceMid = faceFields.previewInteger(1)
+                if (faceUrl.isNotEmpty() || faceMid > 0L) {
+                    faces += DynamicFoldUser(mid = faceMid, face = faceUrl)
+                }
+            }
             12 -> {
                 val entry = ProtoWire.parseFields(field.bytes)
                 val key = entry.previewText(1)
@@ -126,6 +136,9 @@ private fun parseCommentPreviewInteraction(bytes: ByteArray, cardId: String): Dy
         ),
         uri = fields.previewText(3),
         extend_click_param = params,
+        comment_mid = fields.previewInteger(6).takeIf { it > 0L } ?: 0L,
+        face = faces.firstOrNull { it.face.isNotBlank() }?.face.orEmpty(),
+        faces = faces,
     )
 }
 

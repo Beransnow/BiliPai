@@ -1,20 +1,30 @@
 package com.android.purebilibili.feature.live
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.android.purebilibili.R
 import com.android.purebilibili.core.ui.common.verticalPriorityHorizontalPagerSwipe
+import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppSurface
 import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.feature.live.components.LiveChatSection
@@ -136,18 +146,41 @@ internal fun LivePrimaryInteractionPanel(
                     // 紧凑悬浮窗的切换入口位于标题栏，不覆盖消息，也不挤占正文高度。
                     if (!compact && showSuperChat) {
                         LiveRoomCountUpdates(superChats) { count ->
-                            if (count > 0) AppSurface(
-                                onClick = {
-                                    pagerScope.launch {
-                                        pagerState.animateScrollToPage(1, animationSpec = androidx.compose.animation.core.tween(200))
-                                    }
-                                },
-                                modifier = Modifier.align(Alignment.TopEnd).padding(12.dp),
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-                                color = Color.White.copy(alpha = 0.18f),
+                            val scLabel = stringResource(R.string.sm_live_sc_count, count.toString())
+                            if (count > 0) Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 6.dp, end = 12.dp)
+                                    .heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button, onClickLabel = scLabel) {
+                                        pagerScope.launch {
+                                            pagerState.animateScrollToPage(1, animationSpec = androidx.compose.animation.core.tween(200))
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                                    AppText(stringResource(R.string.sm_live_sc_count, count.toString()), color = Color.White)
+                                Row(
+                                    modifier = Modifier
+                                        .height(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xCC2A2218))
+                                        .border(0.5.dp, Color(0x66FFDC83), CircleShape)
+                                        .padding(start = 10.dp, end = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    AppText(
+                                        scLabel,
+                                        color = Color(0xFFFFE59E),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    AppIcon(
+                                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFFE59E).copy(alpha = 0.85f),
+                                        modifier = Modifier.size(14.dp),
+                                    )
                                 }
                             }
                         }

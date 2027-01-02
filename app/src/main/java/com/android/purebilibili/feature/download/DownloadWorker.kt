@@ -34,9 +34,10 @@ class DownloadWorker(
         private const val KEY_RETRY_WAKEUP = "download_retry_wakeup"
         const val TAG_DOWNLOAD = "video_download"
 
-        // 通知 id 按任务派生：同一任务反复 setForeground 复用同一个 id，避免堆积；
+        // 通知 id 按任务派生：同一任务反复 setForeground 复用同一个正整数 id，避免堆积和 0/负值 id；
         // 并发下载时各任务各自一条通知
-        fun foregroundNotificationId(taskId: String?): Int = (taskId ?: "download").hashCode()
+        fun foregroundNotificationId(taskId: String?): Int =
+            resolveDownloadForegroundNotificationId(taskId)
         
         /**
          * 调度下载任务

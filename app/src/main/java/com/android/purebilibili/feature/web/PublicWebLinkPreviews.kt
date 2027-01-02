@@ -806,7 +806,7 @@ private fun PublicWebLinkCardMoreAnchor(
     onCopyLink: () -> Unit,
     onShareLink: () -> Unit,
 ) {
-    Box(contentAlignment = Alignment.TopEnd) {
+    com.android.purebilibili.core.ui.components.AppGlassMenuAnchor(onOpen = onToggle) {
         AppIconButton(
             onClick = onToggle,
             modifier = Modifier.size(40.dp),
