@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release717_hl_ai_chapters_t">AI Chapter Generation &amp; Companion Upgrades</string>
+    <string name="release717_hl_ai_chapters_d">Generate and cache chapter outlines directly from the chapter panel for videos without official chapters, with seeking, regeneration, and clearing. Portrait video pages now connect to the AI assistant, which waits for subtitles and fixes multi-part context.</string>
+    <string name="release717_hl_ai_chapters_badge">AI Assistant</string>
+    <string name="release717_hl_home_feed_t">Official Mobile Feed &amp; Early Pull Refresh</string>
+    <string name="release717_hl_home_feed_d">Default home feed switches to the official mobile source with aligned refresh triggers and cursors. Pulling past the threshold prefetches fresh results so releasing displays them right away, alongside improved status pill glass and back-to-top drag bounds.</string>
+    <string name="release717_hl_home_feed_badge">Home Feed</string>
+    <string name="release717_hl_player_pip_t">Mini-Player, System PiP &amp; Settings Refresh</string>
+    <string name="release717_hl_player_pip_d">System PiP gains 10s rewind/forward actions, Bangumi metadata, and permission guidance. Returning from the mini-player skips the skeleton flash when cached, player and playback settings are reorganized with smoother motion, and brightness follows a perceptual curve.</string>
+    <string name="release717_hl_player_pip_badge">Playback</string>
+    <string name="release717_hl_share_live_diag_t">Share Tools, Image Preview &amp; Diagnostics</string>
+    <string name="release717_hl_share_live_diag_d">Dynamic repost and DM sharing add @mention and #topic pickers. Image preview dialogs gain Liquid Glass menus and save progress pills, live rooms refine PiP and chat controls, and diagnostic log export adds local storage info, one-tap cleanup, and clearer privacy text.</string>
+    <string name="release717_hl_share_live_diag_badge">Polish</string>
+</resources>

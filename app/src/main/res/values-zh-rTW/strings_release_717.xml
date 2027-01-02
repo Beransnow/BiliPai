@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="release717_hl_ai_chapters_t">AI 自動產生章節要點與伴隨升級</string>
+    <string name="release717_hl_ai_chapters_d">暫無官方章節的影片可在章節面板一鍵借助 AI 助手產生並快取章節要點，支援跳轉、重新產生與清除；直式影片頁同步接入 AI 助手，聊天內產生章節會自動等待字幕就緒並修正分 P 上下文。</string>
+    <string name="release717_hl_ai_chapters_badge">AI 助手</string>
+    <string name="release717_hl_home_feed_t">首頁推薦流升級與下拉跟手預刷</string>
+    <string name="release717_hl_home_feed_d">首頁預設推薦來源切換為官方行動端並升級重新整理觸發與游標策略，下拉越過閾值即可提前預刷、鬆手直出新內容；同步增強頂部狀態膠囊玻璃背景與返回頂部按鈕拖曳體驗。</string>
+    <string name="release717_hl_home_feed_badge">首頁推薦</string>
+    <string name="release717_hl_player_pip_t">小窗、系統子母畫面與設定面板煥新</string>
+    <string name="release717_hl_player_pip_d">系統子母畫面新增倒轉/快轉 10 秒操作與番劇資訊同步，並補齊權限引導；小窗返回詳情頁命中快取直接顯示免閃骨架屏，播放器設定面板與播放設定頁全面重構分組與展開動效，亮度調整升級為感知曲線。</string>
+    <string name="release717_hl_player_pip_badge">播放體驗</string>
+    <string name="release717_hl_share_live_diag_t">分享工具、看圖預覽與診斷日誌升級</string>
+    <string name="release717_hl_share_live_diag_d">動態轉發與私訊分享新增 @提及 與 #話題 選擇面板；看圖獨立視窗接入液態玻璃選單與儲存進度膠囊，直播間補齊子母畫面與互動區打磨；診斷日誌匯出彈窗新增本機佔用概覽與一鍵清理並細化隱私說明。</string>
+    <string name="release717_hl_share_live_diag_badge">互動與穩定</string>
+</resources>

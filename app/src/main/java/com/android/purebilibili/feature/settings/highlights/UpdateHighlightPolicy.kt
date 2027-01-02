@@ -1507,7 +1507,8 @@ internal val updateHighlightCatalog: List<UpdateHighlight>
         release0155Highlights(700) + release0156Highlights(701) + release0157Highlights(702) +
         release0158Highlights(704) + release0159Highlights(705) + release0160Highlights(707) +
         release0161Highlights(708) + release0162Highlights(709) + release0163Highlights(712) +
-        release0164Highlights(713) + release0165Highlights(714) + release0166Highlights(716)
+        release0164Highlights(713) + release0165Highlights(714) + release0166Highlights(716) +
+        release0167Highlights(717)
 
 private fun supportAuthorHighlight(versionCode: Int): UpdateHighlight = UpdateHighlight(
     id = "support_author_polish_$versionCode",
@@ -1876,6 +1877,50 @@ private fun release0153Highlights(versionCode: Int): List<UpdateHighlight> = lis
         badge = localizedString(R.string.w16a_hl_home_settings_btn, "首页设置"),
         actionLabel = localizedString(R.string.w16a_hl_home_settings_btn, "首页设置"),
         icon = UpdateHighlightIcon.HOME,
+    ),
+)
+
+private fun release0167Highlights(versionCode: Int): List<UpdateHighlight> = listOf(
+    supportAuthorHighlight(versionCode),
+    UpdateHighlight(
+        id = "ai_chapters_companion_0167_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release717_hl_ai_chapters_t, "AI 自动生成章节要点与伴随升级"),
+        description = localizedString(R.string.release717_hl_ai_chapters_d, "暂无官方章节的视频可在章节面板一键借助 AI 助手生成并缓存章节要点，支持跳转、重新生成与清除；竖屏视频页同步接入 AI 助手，聊天内生成章节自动等待字幕就绪并修正分 P 上下文。"),
+        badge = localizedString(R.string.release717_hl_ai_chapters_badge, "AI 助手"),
+        action = UpdateHighlightAction.OPEN_PLUGINS_SETTINGS,
+        actionLabel = localizedString(R.string.settings_category_plugins_title, "插件中心"),
+        icon = UpdateHighlightIcon.VIDEO_COMPANION,
+    ),
+    UpdateHighlight(
+        id = "home_official_feed_early_refresh_0167_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release717_hl_home_feed_t, "首页推荐流升级与下拉跟手预刷"),
+        description = localizedString(R.string.release717_hl_home_feed_d, "首页默认推荐源切换为官方移动端并升级刷新触发与游标策略，下拉越过阈值即可提前预刷、松手直出新内容；同步增强顶部状态胶囊玻璃背景与返回顶部按钮拖拽体验。"),
+        badge = localizedString(R.string.release717_hl_home_feed_badge, "首页推荐"),
+        action = UpdateHighlightAction.OPEN_HOME_SETTINGS,
+        actionLabel = localizedString(R.string.w16a_hl_home_settings_btn, "首页设置"),
+        icon = UpdateHighlightIcon.HOME,
+    ),
+    UpdateHighlight(
+        id = "pip_mini_player_settings_0167_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release717_hl_player_pip_t, "小窗、系统画中画与设置面板焕新"),
+        description = localizedString(R.string.release717_hl_player_pip_d, "系统画中画新增快退/快进 10 秒操作与番剧信息同步，并补齐权限引导；小窗返回详情页命中缓存直显免闪骨架屏，播放器设置面板与播放设置页全面重构分组和展开动效，亮度调节升级为感知曲线。"),
+        badge = localizedString(R.string.release717_hl_player_pip_badge, "播放体验"),
+        action = UpdateHighlightAction.OPEN_PLAYBACK_SETTINGS,
+        actionLabel = localizedString(R.string.release653_hl_player_action, "播放设置"),
+        icon = UpdateHighlightIcon.PLAY_CIRCLE,
+    ),
+    UpdateHighlight(
+        id = "share_preview_live_diagnostics_0167_$versionCode",
+        introducedVersionCode = versionCode,
+        title = localizedString(R.string.release717_hl_share_live_diag_t, "分享工具、看图预览与诊断日志升级"),
+        description = localizedString(R.string.release717_hl_share_live_diag_d, "动态转发与私信分享新增 @提及 与 #话题 选择面板；看图独立窗口接入液态玻璃菜单与保存进度胶囊，直播间补齐画中画与互动区打磨；诊断日志导出弹窗新增本地占用概览与一键清理并细化隐私说明。"),
+        badge = localizedString(R.string.release717_hl_share_live_diag_badge, "交互与稳定"),
+        action = UpdateHighlightAction.OPEN_SETTINGS,
+        actionLabel = localizedString(R.string.keyboard_shortcut_open_settings, "打开设置"),
+        icon = UpdateHighlightIcon.TUNE,
     ),
 )
 
