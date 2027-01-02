@@ -41,8 +41,8 @@
     <string name="w8s_update_install">Install Update</string>
     <string name="w8s_update_now">Update Now</string>
     <string name="w8s_update_later">Later</string>
-    <string name="w8s_crash_dialog_title">Previous Crash Log Detected</string>
-    <string name="w8s_crash_dialog_body">A sanitized crash snapshot was saved in the app private directory and will never be uploaded automatically. You can share it with the developer or dismiss this notice.</string>
+    <string name="w8s_crash_dialog_title">Previous Unexpected Exit Detected</string>
+    <string name="w8s_crash_dialog_body">A redacted crash snapshot was saved in app-private storage and is never uploaded automatically. You can share it now for troubleshooting, or export it anytime from Settings → Troubleshooting → Export diagnostic logs.</string>
     <string name="w8s_speed_long_press_title">Long-press Speed Boost</string>
     <string name="w8s_speed_long_press_select_desc">Select long-press speed, current %1$s</string>
     <string name="w8s_speed_custom_value_format">Custom (%1$s)</string>

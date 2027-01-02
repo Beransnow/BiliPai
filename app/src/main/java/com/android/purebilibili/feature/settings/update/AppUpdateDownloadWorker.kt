@@ -228,7 +228,10 @@ internal class AppUpdateDownloadWorker(
         releaseVersion: String = "",
         progressPercent: Int = 0,
     ): ForegroundInfo {
-        val notificationId = APP_UPDATE_WORK_NAME.hashCode()
+        val notificationId = com.android.purebilibili.feature.download.resolveDownloadForegroundNotificationId(
+            key = APP_UPDATE_WORK_NAME,
+            fallbackKey = APP_UPDATE_WORK_NAME,
+        )
         val baseTitle = applicationContext.getString(R.string.live_update_app_update_title)
         val title = if (releaseVersion.isNotEmpty()) "$baseTitle v$releaseVersion" else baseTitle
         val launchIntent = PendingIntent.getActivity(

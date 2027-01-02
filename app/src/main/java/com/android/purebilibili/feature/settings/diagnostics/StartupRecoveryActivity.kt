@@ -68,7 +68,7 @@ class StartupRecoveryActivity : Activity() {
         text(localizedString(R.string.w16b_rec_headline, "应用未能正常启动"), 24f)
         text(
             localizedString(R.string.w16b_rec_desc, "检测到连续启动未完成，已暂停首页、播放器和插件初始化。") +
-                localizedString(R.string.w16b_rec_log_desc, "无需开启增强日志，即可导出已保存的基础错误与崩溃快照。"),
+                localizedString(R.string.w16b_rec_log_desc, "无需开启详细运行日志，即可导出已保存的基础错误与崩溃快照。"),
             17f,
         )
         text(

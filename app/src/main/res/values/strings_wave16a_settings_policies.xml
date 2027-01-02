@@ -419,7 +419,7 @@
     <string name="w16a_sdesc_perf_preview">查看最近报告的采集环境、卡顿页面和问题时段，可复制摘要</string>
     <string name="w16a_sdesc_perf_history">本地保存最近 30 次采集，按页面和导航场景查看性能排行、坐标趋势与基准对比</string>
     <string name="w16a_sdesc_perf_cap">开启采集页面滑动与切换性能，关闭时保存报告；包含卡顿页面排序、问题时段与人工标记回看摘要</string>
-    <string name="w16a_sdesc_verbose_log">记录详细运行信息；关闭后清除，基础错误日志保留；记录更多排查信息，隐藏账号凭据与观看内容</string>
+    <string name="w16a_sdesc_verbose_log">仅在本地记录脱敏后的详细运行过程（最多 256KB），关闭后立即清除，不影响基础错误日志</string>
     <string name="w16a_sdesc_set_morph">设置页入口以条目容器形变展开进入页面；关闭后使用默认导航转场</string>
     <string name="w16a_sdesc_dyn_header_col">浏览下方动态时收起分类栏；UP 主栏独立收起；分类栏固定在顶部；UP 主栏独立收起</string>
     <string name="w16a_sdesc_dyn_keep_list">下拉刷新只把新动态加到顶部，不重新排列已看到的内容</string>
@@ -636,7 +636,7 @@
     <string name="w16a_tel_s4_t">4. 随时可关闭与本地日志边界</string>
     <string name="w16a_tel_s4_b1">你可以随时关闭「遥测与数据收集」总开关，或单独关闭某一项</string>
     <string name="w16a_tel_s4_b2">关闭后立即停止向 Firebase 上报，并清空本地未发送的缓冲事件</string>
-    <string name="w16a_tel_s4_b3">「问题排查」中的本地日志导出仅在你手动点击时生成，绝不自动上传</string>
+    <string name="w16a_tel_s4_b3">「问题排查」中的本地日志仅在你手动导出时生成与分享，绝不自动上传，也可随时清理</string>
     <string name="w16a_clr_src_retoned">系统壁纸重新调色</string>
     <string name="w16a_unknown_time">未知时间</string>
     <string name="w16a_bak_dup_file_fmt">备份中存在重复文件：%1$s</string>

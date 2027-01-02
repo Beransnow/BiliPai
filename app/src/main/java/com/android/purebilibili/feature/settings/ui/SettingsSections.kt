@@ -1183,6 +1183,7 @@ fun FeedApiSection(
     val previewTextIcon = rememberSettingsSemanticIcon(SettingsIconRole.DYNAMIC_PREVIEW_TEXT)
     val imageLayoutIcon = rememberSettingsSemanticIcon(SettingsIconRole.GRID_COLUMNS)
     val topBarCollapseIcon = rememberSettingsSemanticIcon(SettingsIconRole.HEADER_COLLAPSE)
+    val dynamicLayoutIcon = rememberSettingsSemanticIcon(SettingsIconRole.DYNAMIC_FEED_LAYOUT)
     val commentPreviewIcon = rememberSettingsSemanticIcon(SettingsIconRole.INTERACTION_COMMENT)
     SettingsCardGroup {
         com.android.purebilibili.feature.settings.FeedSourcePreference(
@@ -1289,7 +1290,7 @@ fun FeedApiSection(
                 )
             },
             selectedValue = dynamicFeedLayoutMode,
-            icon = feedIcon,
+            icon = dynamicLayoutIcon,
             iconTint = siblingTints[6],
             onSelectionChange = onDynamicFeedLayoutModeChange,
         )

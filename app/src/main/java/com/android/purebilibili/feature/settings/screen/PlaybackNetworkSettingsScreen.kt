@@ -193,10 +193,10 @@ internal fun PlaybackNetworkSettingsPage(
                             selectedValue = accelerationMode,
                             modifier = Modifier.fillMaxWidth(),
                             onSelectionChange = { mode ->
-                                if (canConfigureParallel) {
+                                if (cdnControls != null && canConfigureParallel) {
                                     scope.launch {
                                         try {
-                                            cdnControls?.setAccelerationMode(mode)
+                                            cdnControls.setAccelerationMode(mode)
                                         } catch (error: CancellationException) {
                                             throw error
                                         } catch (_: Exception) {
@@ -232,22 +232,79 @@ internal fun PlaybackNetworkSettingsPage(
                             }
                         }
 
-                        if (canConfigureParallel && accelerationMode != CdnAccelerationMode.OFF) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            AppText(
-                                text = stringResource(R.string.w15_cdn_thread_cap),
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            AppSegmentedControl(
+                        PlaybackAnimatedSection(
+                            visible = canConfigureParallel && accelerationMode != CdnAccelerationMode.OFF,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                AppText(
+                                    text = stringResource(R.string.w15_cdn_thread_cap),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                AppSegmentedControl(
+                                    options = remember {
+                                        CdnConcurrencyPreset.entries.map { AppSegmentOption(it, it.label) }
+                                    },
+                                    selectedValue = concurrencyPreset,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onSelectionChange = { preset ->
+                                        scope.launch {
+                                            try {
+                                                cdnControls?.setParallelConcurrencyPreset(preset)
+                                            } catch (error: CancellationException) {
+                                                throw error
+                                            } catch (_: Exception) {
+                                                AppStatusPillBus.showOrToast(
+                                                    context,
+                                                    context.getString(R.string.w9v_save_failed_retry),
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    PlaybackAnimatedSection(
+                        visible = canConfigureParallel && accelerationMode != CdnAccelerationMode.OFF,
+                    ) {
+                        Column {
+                            AppPreferenceDivider()
+                            // 6 项节点池策略改用单选弹窗/菜单，避免窄屏与大字体下分段条裁剪。
+                            SettingsSingleChoicePreference(
+                                title = stringResource(R.string.w15_cdn_multinode_mode),
+                                subtitle = mirrorMode.description,
                                 options = remember {
-                                    CdnConcurrencyPreset.entries.map { AppSegmentOption(it, it.label) }
+                                    CdnParallelMirrorMode.entries.map {
+                                        AppSegmentOption(it, it.label, description = it.description)
+                                    }
                                 },
-                                selectedValue = concurrencyPreset,
-                                modifier = Modifier.fillMaxWidth(),
-                                onSelectionChange = { preset ->
+                                selectedValue = mirrorMode,
+                                onSelectionChange = { mode ->
                                     scope.launch {
                                         try {
-                                            cdnControls?.setParallelConcurrencyPreset(preset)
+                                            cdnControls?.setParallelMirrorMode(mode)
+                                        } catch (error: CancellationException) {
+                                            throw error
+                                        } catch (_: Exception) {
+                                            AppStatusPillBus.showOrToast(
+                                                context,
+                                                context.getString(R.string.w9v_save_failed_retry),
+                                            )
+                                        }
+                                    }
+                                },
+                            )
+                            AppPreferenceDivider()
+                            AppSwitchPreference(
+                                title = stringResource(R.string.w15_cdn_allow_cellular),
+                                subtitle = stringResource(R.string.w15_cdn_allow_cellular_desc),
+                                checked = allowCellular,
+                                onCheckedChange = { allow ->
+                                    scope.launch {
+                                        try {
+                                            cdnControls?.setParallelAllowCellular(allow)
                                         } catch (error: CancellationException) {
                                             throw error
                                         } catch (_: Exception) {
@@ -260,55 +317,6 @@ internal fun PlaybackNetworkSettingsPage(
                                 },
                             )
                         }
-                    }
-
-                    if (canConfigureParallel && accelerationMode != CdnAccelerationMode.OFF) {
-                        AppPreferenceDivider()
-                        // 6 项节点池策略改用单选弹窗/菜单，避免窄屏与大字体下分段条裁剪。
-                        SettingsSingleChoicePreference(
-                            title = stringResource(R.string.w15_cdn_multinode_mode),
-                            subtitle = mirrorMode.description,
-                            options = remember {
-                                CdnParallelMirrorMode.entries.map {
-                                    AppSegmentOption(it, it.label, description = it.description)
-                                }
-                            },
-                            selectedValue = mirrorMode,
-                            onSelectionChange = { mode ->
-                                scope.launch {
-                                    try {
-                                        cdnControls?.setParallelMirrorMode(mode)
-                                    } catch (error: CancellationException) {
-                                        throw error
-                                    } catch (_: Exception) {
-                                        AppStatusPillBus.showOrToast(
-                                            context,
-                                            context.getString(R.string.w9v_save_failed_retry),
-                                        )
-                                    }
-                                }
-                            },
-                        )
-                        AppPreferenceDivider()
-                        AppSwitchPreference(
-                            title = stringResource(R.string.w15_cdn_allow_cellular),
-                            subtitle = stringResource(R.string.w15_cdn_allow_cellular_desc),
-                            checked = allowCellular,
-                            onCheckedChange = { allow ->
-                                scope.launch {
-                                    try {
-                                        cdnControls?.setParallelAllowCellular(allow)
-                                    } catch (error: CancellationException) {
-                                        throw error
-                                    } catch (_: Exception) {
-                                        AppStatusPillBus.showOrToast(
-                                            context,
-                                            context.getString(R.string.w9v_save_failed_retry),
-                                        )
-                                    }
-                                }
-                            },
-                        )
                     }
 
                     AppPreferenceDivider()
@@ -402,60 +410,71 @@ internal fun PlaybackNetworkSettingsPage(
             }
             item(key = "net_section_advanced") {
                 AppPreferenceGroup {
-                    AppSwitchPreference(
+                    PlaybackExpandablePreferenceRow(
                         title = stringResource(R.string.playback_network_advanced_toggle),
-                        checked = showAdvancedSection,
-                        onCheckedChange = { showAdvancedSection = it },
+                        subtitle = stringResource(
+                            if (showAdvancedSection) {
+                                R.string.pb_network_advanced_collapse
+                            } else {
+                                R.string.pb_network_advanced_expand
+                            }
+                        ),
+                        expanded = showAdvancedSection,
+                        onToggle = { showAdvancedSection = !showAdvancedSection },
                     )
-                    if (showAdvancedSection) {
-                        AppPreferenceDivider()
-                        val dohSubtitle = when {
-                            dohSettings.provider == AppDohProvider.SYSTEM ->
-                                stringResource(R.string.playback_network_doh_system_subtitle)
-                            dohSettings.provider == AppDohProvider.CUSTOM && !dohSettings.isActive ->
-                                stringResource(R.string.playback_network_doh_custom_empty_subtitle)
-                            else ->
-                                stringResource(
-                                    R.string.playback_network_doh_active_subtitle_fmt,
-                                    dohSettings.activeEndpointHost.orEmpty(),
-                                )
-                        }
-                        SettingsSingleChoicePreference(
-                            title = stringResource(R.string.playback_network_doh_title),
-                            subtitle = dohSubtitle,
-                            options = remember {
-                                AppDohProvider.entries.map {
-                                    AppSegmentOption(it, it.displayName, description = it.description)
-                                }
-                            },
-                            selectedValue = dohSettings.provider,
-                            onSelectionChange = { provider ->
-                                if (provider == AppDohProvider.CUSTOM) {
-                                    customDohDraft = dohSettings.customEndpoint
-                                    customDohError = null
-                                    editingCustomDoh = true
-                                } else {
-                                    AppDohStore.save(context, dohSettings.copy(provider = provider))
-                                }
-                            },
-                        )
-                        if (dohSettings.provider == AppDohProvider.CUSTOM) {
+                    PlaybackAnimatedSection(visible = showAdvancedSection) {
+                        Column {
                             AppPreferenceDivider()
-                            AppPreference(
-                                title = stringResource(R.string.playback_network_doh_custom_url_title),
-                                subtitle = dohSettings.customEndpoint.ifBlank {
-                                    stringResource(R.string.playback_network_doh_custom_url_hint)
+                            val dohSubtitle = when {
+                                dohSettings.provider == AppDohProvider.SYSTEM ->
+                                    stringResource(R.string.playback_network_doh_system_subtitle)
+                                dohSettings.provider == AppDohProvider.CUSTOM && !dohSettings.isActive ->
+                                    stringResource(R.string.playback_network_doh_custom_empty_subtitle)
+                                else ->
+                                    stringResource(
+                                        R.string.playback_network_doh_active_subtitle_fmt,
+                                        dohSettings.activeEndpointHost.orEmpty(),
+                                    )
+                            }
+                            SettingsSingleChoicePreference(
+                                title = stringResource(R.string.playback_network_doh_title),
+                                subtitle = dohSubtitle,
+                                options = remember {
+                                    AppDohProvider.entries.map {
+                                        AppSegmentOption(it, it.displayName, description = it.description)
+                                    }
                                 },
-                                onClick = {
-                                    customDohDraft = dohSettings.customEndpoint
-                                    customDohError = null
-                                    editingCustomDoh = true
+                                selectedValue = dohSettings.provider,
+                                onSelectionChange = { provider ->
+                                    if (provider == AppDohProvider.CUSTOM) {
+                                        customDohDraft = dohSettings.customEndpoint
+                                        customDohError = null
+                                        editingCustomDoh = true
+                                    } else {
+                                        AppDohStore.save(context, dohSettings.copy(provider = provider))
+                                    }
                                 },
                             )
-                        }
-                        if (cdnRegionPlugin != null) {
-                            AppPreferenceDivider()
-                            cdnRegionPlugin.SettingsContent()
+                            PlaybackAnimatedSection(visible = dohSettings.provider == AppDohProvider.CUSTOM) {
+                                Column {
+                                    AppPreferenceDivider()
+                                    AppPreference(
+                                        title = stringResource(R.string.playback_network_doh_custom_url_title),
+                                        subtitle = dohSettings.customEndpoint.ifBlank {
+                                            stringResource(R.string.playback_network_doh_custom_url_hint)
+                                        },
+                                        onClick = {
+                                            customDohDraft = dohSettings.customEndpoint
+                                            customDohError = null
+                                            editingCustomDoh = true
+                                        },
+                                    )
+                                }
+                            }
+                            if (cdnRegionPlugin != null) {
+                                AppPreferenceDivider()
+                                cdnRegionPlugin.SettingsContent()
+                            }
                         }
                     }
                 }

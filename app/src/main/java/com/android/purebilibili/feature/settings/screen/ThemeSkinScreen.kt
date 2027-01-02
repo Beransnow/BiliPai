@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -104,7 +105,10 @@ fun ThemeSkinScreen(
     val uiSkinStore = remember(context) { UiSkinInstallStore.createDefault(context) }
     val uiSkinState by rememberUiSkinState(context)
     val restrictions = remember(uiSkinState) { resolveUiSkinSettingRestrictions(uiSkinState) }
-    var installedSkins by remember(context) { mutableStateOf(uiSkinStore.listInstalledPackages()) }
+    var installedSkins by remember(context) { mutableStateOf<List<InstalledUiSkinPackage>>(emptyList()) }
+    LaunchedEffect(uiSkinStore) {
+        installedSkins = withContext(Dispatchers.IO) { uiSkinStore.listInstalledPackages() }
+    }
     var importPreview by remember { mutableStateOf<UiSkinPackagePreview?>(null) }
     var importPackageBytes by remember { mutableStateOf<ByteArray?>(null) }
     var importPreviewAssets by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -428,33 +432,48 @@ fun ThemeSkinScreen(
             onDismiss = { if (!isImporting) clearImportDraft() },
             onConfirm = {
                 val bytes = importPackageBytes ?: return@ThemeSkinImportPreviewDialog
-                val result = runCatching {
-                    val packageToInstall = when (importMode) {
-                        UiSkinImportMode.FULL_SKIN -> bytes
-                        UiSkinImportMode.PERSONAL_BACKGROUND_ONLY ->
-                            UiSkinImportPackageResolver.restrictToPersonalBackground(bytes).getOrThrow()
+                if (isImporting) return@ThemeSkinImportPreviewDialog
+                val selectedMode = importMode
+                scope.launch {
+                    isImporting = true
+                    val result = try {
+                        val installedPair = withContext(Dispatchers.IO) {
+                            val packageToInstall = when (selectedMode) {
+                                UiSkinImportMode.FULL_SKIN -> bytes
+                                UiSkinImportMode.PERSONAL_BACKGROUND_ONLY ->
+                                    UiSkinImportPackageResolver.restrictToPersonalBackground(bytes).getOrThrow()
+                            }
+                            val verifiedPreview = uiSkinStore.previewPackage(packageToInstall).getOrThrow()
+                            val installed = uiSkinStore.installPreview(verifiedPreview, packageToInstall).getOrThrow()
+                            installed to uiSkinStore.listInstalledPackages()
+                        }
+                        Result.success(installedPair)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        Result.failure(error)
+                    } finally {
+                        isImporting = false
                     }
-                    val verifiedPreview = uiSkinStore.previewPackage(packageToInstall).getOrThrow()
-                    uiSkinStore.installPreview(verifiedPreview, packageToInstall).getOrThrow()
-                }
-                result.onSuccess { installed ->
-                    installedSkins = uiSkinStore.listInstalledPackages()
-                    UiSkinSettingsStore.setSelection(
-                        context = context,
-                        selection = UiSkinSelection(
-                            enabled = true,
-                            selectedSkinId = installed.skinId,
-                            selectedInstallId = installed.installId,
-                        ),
-                    )
-                    if (UiSkinSurface.PROFILE in installed.manifest.surfaces) {
-                        scope.launch { SettingsManager.setProfileBgUseSkin(context, true) }
+                    result.onSuccess { (installed, updatedSkins) ->
+                        installedSkins = updatedSkins
+                        UiSkinSettingsStore.setSelection(
+                            context = context,
+                            selection = UiSkinSelection(
+                                enabled = true,
+                                selectedSkinId = installed.skinId,
+                                selectedInstallId = installed.installId,
+                            ),
+                        )
+                        if (UiSkinSurface.PROFILE in installed.manifest.surfaces) {
+                            SettingsManager.setProfileBgUseSkin(context, true)
+                        }
+                        clearImportDraft()
+                        AppStatusPillBus.showOrToast(context, "皮肤已保存并启用")
+                    }.onFailure { error ->
+                        importError = resolveUiSkinImportErrorMessage(error.message, context)
+                        clearImportDraft()
                     }
-                    clearImportDraft()
-                    AppStatusPillBus.showOrToast(context, "皮肤已保存并启用")
-                }.onFailure { error ->
-                    importError = resolveUiSkinImportErrorMessage(error.message, context)
-                    clearImportDraft()
                 }
             },
         )
@@ -500,13 +519,18 @@ fun ThemeSkinScreen(
                     tone = com.android.purebilibili.core.ui.AppDialogActionTone.DESTRUCTIVE,
                     onClick = {
                         val wasActive = uiSkinState.enabled && uiSkinState.activeSkin?.installId == target.installId
-                        uiSkinStore.deleteInstalledPackage(target.installId)
-                        if (wasActive) {
-                            UiSkinSettingsStore.setSelection(context, UiSkinSelection(enabled = false))
-                        }
-                        installedSkins = uiSkinStore.listInstalledPackages()
                         pendingDeleteSkin = null
-                        AppStatusPillBus.showOrToast(context, "已删除皮肤")
+                        scope.launch {
+                            val updatedSkins = withContext(Dispatchers.IO) {
+                                uiSkinStore.deleteInstalledPackage(target.installId)
+                                uiSkinStore.listInstalledPackages()
+                            }
+                            if (wasActive) {
+                                UiSkinSettingsStore.setSelection(context, UiSkinSelection(enabled = false))
+                            }
+                            installedSkins = updatedSkins
+                            AppStatusPillBus.showOrToast(context, "已删除皮肤")
+                        }
                     },
                 ) {
                     AppText("删除")
@@ -789,8 +813,10 @@ private fun ThemeSkinManageDialog(
     onToggleActive: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sizeBytes = remember(installed.packagePath) {
-        runCatching { java.io.File(installed.packagePath).length() }.getOrDefault(0L)
+    val sizeBytes by produceState(initialValue = 0L, key1 = installed.packagePath) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { java.io.File(installed.packagePath).length() }.getOrDefault(0L)
+        }
     }
     val sizeLabel = remember(sizeBytes, installed.assetFiles) {
         when {

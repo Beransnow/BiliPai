@@ -17,7 +17,9 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import com.android.purebilibili.core.ui.components.AppLazyColumn as LazyColumn
+import com.android.purebilibili.core.ui.components.appVerticalScroll as verticalScroll
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -293,6 +295,11 @@ fun SettingsScreen(
     val onCrashTrackingChange: (Boolean) -> Unit = { enabled ->
         scope.launch {
             SettingsManager.setCrashTrackingEnabled(context, enabled)
+            if (enabled) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.android.purebilibili.core.util.FirebaseRuntime.ensureInitialized(context)
+                }
+            }
             CrashReporter.setEnabled(enabled)
             com.android.purebilibili.core.performance.Android17Diagnostics.updateEnabled(context, enabled)
         }
@@ -300,6 +307,11 @@ fun SettingsScreen(
     val onAnalyticsChange: (Boolean) -> Unit = { enabled ->
         scope.launch {
             SettingsManager.setAnalyticsEnabled(context, enabled)
+            if (enabled) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.android.purebilibili.core.util.FirebaseRuntime.ensureInitialized(context)
+                }
+            }
             AnalyticsHelper.setEnabled(enabled)
         }
     }
@@ -307,6 +319,10 @@ fun SettingsScreen(
         scope.launch {
             SettingsManager.setEnhancedDiagnosticLoggingEnabled(context, enabled)
             Logger.configureEnhancedDiagnosticLogging(context, enabled)
+            AnalyticsHelper.logFeatureAction(
+                feature = "diagnostics",
+                action = if (enabled) "enhanced_logging_on" else "enhanced_logging_off",
+            )
         }
     }
     val onEasterEggChange: (Boolean) -> Unit = { enabled ->
@@ -524,39 +540,8 @@ fun SettingsScreen(
 
     // Dialogs
     if (showLogExportDialog) {
-        val rawTraceAvailable = LogCollector.hasRawCrashTrace(context)
-        com.android.purebilibili.core.ui.AppAlertDialog(
-            onDismissRequest = { showLogExportDialog = false },
-            title = { AppText(stringResource(R.string.settings_log_export_title)) },
-            text = {
-                Column {
-                    AppText(
-                        stringResource(R.string.settings_log_export_description)
-                    )
-                    if (rawTraceAvailable) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        AppText(stringResource(R.string.settings_log_export_raw_warning))
-                        com.android.purebilibili.core.ui.AppDialogAction(onClick = {
-                            showLogExportDialog = false
-                            LogCollector.exportAndShare(context, includeRawCrashTrace = true)
-                        }) { AppText(stringResource(R.string.settings_log_export_raw_action)) }
-                    } else {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        AppText(stringResource(R.string.settings_log_export_raw_unavailable))
-                    }
-                }
-            },
-            confirmButton = {
-                com.android.purebilibili.core.ui.AppDialogAction(onClick = {
-                    showLogExportDialog = false
-                    LogCollector.exportAndShare(context)
-                }) { AppText(stringResource(R.string.settings_log_export_standard_action)) }
-            },
-            dismissButton = {
-                com.android.purebilibili.core.ui.AppDialogAction(
-                    onClick = { showLogExportDialog = false }
-                ) { AppText(stringResource(R.string.common_cancel)) }
-            },
+        DiagnosticLogExportDialog(
+            onDismiss = { showLogExportDialog = false },
         )
     }
     if (showCacheDialog) {
@@ -1406,4 +1391,119 @@ private fun rememberPrivacyLockChange(): (Boolean) -> Unit {
             }
         }
     }
+}
+
+@Composable
+private fun DiagnosticLogExportDialog(
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var summary by remember {
+        mutableStateOf<com.android.purebilibili.core.util.DiagnosticLogSummary?>(null)
+    }
+    var refreshNonce by remember { mutableIntStateOf(0) }
+    var isClearing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(refreshNonce) {
+        summary = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            LogCollector.inspectDiagnosticSummary(context)
+        }
+    }
+
+    val currentSummary = summary
+    val rawTraceAvailable = currentSummary?.hasRawCrashTrace == true
+    val canClearLogs = currentSummary?.hasClearableLocalLogs == true && !isClearing
+    val formattedSize = remember(currentSummary?.privateArtifactBytes) {
+        val bytes = currentSummary?.privateArtifactBytes ?: 0L
+        android.text.format.Formatter.formatShortFileSize(context, bytes)
+    }
+
+    com.android.purebilibili.core.ui.AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { AppText(stringResource(R.string.settings_log_export_title)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppText(stringResource(R.string.settings_log_export_description))
+                if (currentSummary != null) {
+                    AppText(
+                        text = stringResource(
+                            R.string.settings_log_export_summary_fmt,
+                            stringResource(
+                                if (currentSummary.enhancedLoggingEnabled) {
+                                    R.string.settings_log_export_mode_detailed
+                                } else {
+                                    R.string.settings_log_export_mode_basic
+                                }
+                            ),
+                            stringResource(
+                                if (currentSummary.hasCrashSnapshot) {
+                                    R.string.settings_log_export_crash_present
+                                } else {
+                                    R.string.settings_log_export_crash_none
+                                }
+                            ),
+                            formattedSize,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppContentColors.secondaryText(),
+                    )
+                    if (rawTraceAvailable) {
+                        AppText(
+                            text = stringResource(R.string.settings_log_export_raw_warning),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppContentColors.secondaryText(),
+                        )
+                        com.android.purebilibili.core.ui.AppDialogAction(onClick = {
+                            onDismiss()
+                            LogCollector.exportAndShare(context, includeRawCrashTrace = true)
+                        }) { AppText(stringResource(R.string.settings_log_export_raw_action)) }
+                    } else {
+                        AppText(
+                            text = stringResource(R.string.settings_log_export_raw_unavailable),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AppContentColors.secondaryText(),
+                        )
+                    }
+                }
+                if (canClearLogs) {
+                    com.android.purebilibili.core.ui.AppDialogAction(onClick = {
+                        isClearing = true
+                        scope.launch {
+                            try {
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    Logger.clearPrivateLogArtifacts(context)
+                                }
+                                AnalyticsHelper.logFeatureAction("diagnostics", "clear_local_logs")
+                                AppStatusPillBus.showOrToast(
+                                    context,
+                                    context.getString(R.string.settings_log_export_cleared_toast),
+                                )
+                                refreshNonce++
+                            } finally {
+                                isClearing = false
+                            }
+                        }
+                    }) { AppText(stringResource(R.string.settings_log_export_clear_action)) }
+                }
+            }
+        },
+        confirmButton = {
+            com.android.purebilibili.core.ui.AppDialogAction(onClick = {
+                onDismiss()
+                LogCollector.exportAndShare(context)
+            }) { AppText(stringResource(R.string.settings_log_export_standard_action)) }
+        },
+        dismissButton = {
+            com.android.purebilibili.core.ui.AppDialogAction(onClick = onDismiss) {
+                AppText(stringResource(R.string.common_cancel))
+            }
+        },
+    )
 }

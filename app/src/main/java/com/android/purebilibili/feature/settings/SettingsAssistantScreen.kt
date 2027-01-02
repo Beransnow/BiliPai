@@ -2073,6 +2073,7 @@ private fun AssistantAttachedImagesStrip(
     onPreview: (Int) -> Unit,
     onRemove: (Int) -> Unit,
 ) {
+    val thumbnailMaxPx = with(androidx.compose.ui.platform.LocalDensity.current) { 56.dp.roundToPx().coerceAtLeast(112) }
     LazyRow(
         modifier = Modifier
             .fillMaxWidth()
@@ -2080,16 +2081,18 @@ private fun AssistantAttachedImagesStrip(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         itemsIndexed(images, key = { idx, img -> "${idx}_${img.byteSize}_${img.width}" }) { index, attachment ->
-            val bitmap = remember(attachment.base64Data) {
-                runCatching {
-                    val bytes = Base64.decode(attachment.base64Data, Base64.DEFAULT)
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                }.getOrNull()
+            val bitmap by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(
+                initialValue = null,
+                attachment.base64Data,
+                thumbnailMaxPx,
+            ) {
+                value = decodeAiAttachmentImageBitmap(attachment.base64Data, maxDimensionPx = thumbnailMaxPx)
             }
             Box(modifier = Modifier.size(56.dp)) {
-                if (bitmap != null) {
+                val thumbnailBitmap = bitmap
+                if (thumbnailBitmap != null) {
                     Image(
-                        bitmap = bitmap,
+                        bitmap = thumbnailBitmap,
                         contentDescription = "预览已附带图片 ${index + 1}",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier

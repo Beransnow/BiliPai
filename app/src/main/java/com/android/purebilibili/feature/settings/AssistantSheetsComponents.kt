@@ -25,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -433,6 +434,28 @@ internal fun AssistantRegenerateModelSheet(
     }
 }
 
+internal suspend fun decodeAiAttachmentImageBitmap(
+    base64Data: String,
+    maxDimensionPx: Int = 0,
+): androidx.compose.ui.graphics.ImageBitmap? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+    runCatching {
+        val bytes = Base64.decode(base64Data, Base64.DEFAULT)
+        if (maxDimensionPx > 0) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+            var sampleSize = 1
+            while (maxSide > 0 && maxSide / (sampleSize * 2) >= maxDimensionPx) {
+                sampleSize *= 2
+            }
+            val options = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
+        } else {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        }
+    }.getOrNull()
+}
+
 @Composable
 internal fun AssistantImagePreviewDialog(
     attachment: AiImageAttachment,
@@ -441,11 +464,13 @@ internal fun AssistantImagePreviewDialog(
     onDismiss: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val bitmap = remember(attachment.base64Data) {
-        runCatching {
-            val bytes = Base64.decode(attachment.base64Data, Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-        }.getOrNull()
+    val previewState by produceState<Pair<Boolean, androidx.compose.ui.graphics.ImageBitmap?>>(
+        initialValue = true to null,
+        key1 = attachment.base64Data,
+    ) {
+        value = true to null
+        val decoded = decodeAiAttachmentImageBitmap(attachment.base64Data, maxDimensionPx = 1440)
+        value = false to decoded
     }
     val sizeKb = (attachment.byteSize / 1024).coerceAtLeast(1)
     AppAlertDialog(
@@ -454,18 +479,32 @@ internal fun AssistantImagePreviewDialog(
             AppText("已附带图片 ${index + 1}（${attachment.width}×${attachment.height} · ${sizeKb} KB）")
         },
         text = {
-            if (bitmap != null) {
-                Image(
-                    bitmap = bitmap,
-                    contentDescription = "图片预览 ${index + 1}",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                )
-            } else {
-                AppText("无法预览该图片", color = AppContentColors.secondaryText())
+            val (isDecoding, previewBitmap) = previewState
+            when {
+                isDecoding -> {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 120.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        com.android.purebilibili.core.ui.components.AppCircularProgressIndicator()
+                    }
+                }
+                previewBitmap != null -> {
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = "图片预览 ${index + 1}",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 360.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                    )
+                }
+                else -> {
+                    AppText("无法预览该图片", color = AppContentColors.secondaryText())
+                }
             }
         },
         confirmButton = {

@@ -24,6 +24,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +51,9 @@ import com.android.purebilibili.core.ui.components.AppFilterChip
 import com.android.purebilibili.core.ui.components.AppOutlinedTextField
 import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.core.ui.components.AppTextButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -62,26 +65,49 @@ internal fun AiUniversalImportDialog(
     onParse: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var rawText by remember(initialText) { mutableStateOf(initialText) }
     var fileReadError by remember { mutableStateOf<String?>(null) }
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val bytes = stream.readBytes()
-                if (bytes.size > 256_000) {
-                    fileReadError = "配置文件超过 256 KB，请精简后再导入。"
-                } else {
-                    val content = bytes.toString(Charsets.UTF_8)
+        scope.launch {
+            try {
+                val readResult = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val maxBytes = 256_000
+                        val out = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        var total = 0
+                        while (true) {
+                            val count = stream.read(buffer)
+                            if (count < 0) break
+                            total += count
+                            if (total > maxBytes) {
+                                return@withContext Result.failure<String>(IllegalArgumentException("TOO_LARGE"))
+                            }
+                            out.write(buffer, 0, count)
+                        }
+                        Result.success(out.toByteArray().toString(Charsets.UTF_8))
+                    } ?: Result.failure(IllegalStateException("OPEN_FAILED"))
+                }
+                readResult.onSuccess { content ->
                     rawText = content
                     fileReadError = null
                     onParse(content)
+                }.onFailure { error ->
+                    fileReadError = if (error.message == "TOO_LARGE") {
+                        "配置文件超过 256 KB，请精简后再导入。"
+                    } else {
+                        "读取文件失败，请确认文件可读。"
+                    }
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                fileReadError = "读取文件失败，请确认文件可读。"
             }
-        }.onFailure {
-            fileReadError = "读取文件失败，请确认文件可读。"
         }
     }
 

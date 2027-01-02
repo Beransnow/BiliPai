@@ -289,7 +289,7 @@
     <string name="w16b_rec_title">啟動診斷</string>
     <string name="w16b_rec_headline">應用程式未能正常啟動</string>
     <string name="w16b_rec_desc">偵測到連續啟動未完成，已暫停首頁、播放器與外掛初始化。</string>
-    <string name="w16b_rec_log_desc">無需開啟進階記錄，即可匯出已儲存的基礎錯誤與當機快照。</string>
+    <string name="w16b_rec_log_desc">無需開啟詳細執行日誌，即可匯出已儲存的基礎錯誤與當機快照。</string>
     <string name="w16b_rec_sys_info_fmt">版本：%1$s (%2$d)\n系統：Android %3$s / API %4$d\n裝置：%5$s %6$s</string>
     <string name="w16b_rec_export_logs">匯出並分享診斷記錄</string>
     <string name="w16b_rec_share_pb_btn">分享原始當機回溯</string>

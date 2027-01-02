@@ -80,7 +80,7 @@ internal val settingsStaticDescriptionIndex: Map<String, String>
     com.android.purebilibili.core.performance.PERFORMANCE_PREVIEW_SETTING_ID to localizedString(R.string.w16a_sdesc_perf_preview, "查看最近报告的采集环境、卡顿页面和问题时段，可复制摘要"),
     com.android.purebilibili.core.performance.PERFORMANCE_HISTORY_SETTING_ID to localizedString(R.string.w16a_sdesc_perf_history, "本地保存最近 30 次采集，按页面和导航场景查看性能排行、坐标趋势与基准对比"),
     com.android.purebilibili.core.performance.PERFORMANCE_CAPTURE_SETTING_ID to localizedString(R.string.w16a_sdesc_perf_cap, "开启采集页面滑动与切换性能，关闭时保存报告；包含卡顿页面排序、问题时段与人工标记回看摘要"),
-    "diagnostics.enhanced_diagnostic_logging_enabled" to localizedString(R.string.w16a_sdesc_verbose_log, "记录详细运行信息；关闭后清除，基础错误日志保留；记录更多排查信息，隐藏账号凭据与观看内容"),
+    "diagnostics.enhanced_diagnostic_logging_enabled" to localizedString(R.string.w16a_sdesc_verbose_log, "仅在本地记录脱敏后的详细运行过程（最多 256KB），关闭后立即清除，不影响基础错误日志"),
     "help.easter_egg_enabled" to localizedString(R.string.about_easter_egg_summary, "刷新、点赞、投币、搜索时显示趣味提示"),
     "home.dynamic_comment_preview_visible" to localizedString(R.string.feed_dynamic_comment_preview_summary, "在动态卡片中显示相关评论摘要"),
     "home.dynamic_up_list_show_self" to "关闭后动态头像栏不显示本人头像，且不会出现「显示已隐藏」按钮",

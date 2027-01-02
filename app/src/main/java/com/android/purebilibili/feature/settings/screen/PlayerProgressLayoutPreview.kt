@@ -1,9 +1,12 @@
 package com.android.purebilibili.feature.settings
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,11 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Camera
-import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -61,10 +59,12 @@ import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.AppShapes
 import com.android.purebilibili.core.ui.AppSurfaceTokens
 import com.android.purebilibili.core.ui.ContainerLevel
+import com.android.purebilibili.core.ui.LocalComponentMotionEnabled
 import com.android.purebilibili.core.ui.appSectionLabelTextStyle
 import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppText
 import com.android.purebilibili.core.ui.motion.AppMotionTokens
+import com.android.purebilibili.core.ui.motion.rememberSystemReduceMotion
 import com.android.purebilibili.core.ui.rememberDecorativeAnimationGate
 import kotlinx.coroutines.delay
 
@@ -224,9 +224,10 @@ internal fun PlayerProgressLayoutLivePreview(
         }
     }
 
+    val allowMotion = LocalComponentMotionEnabled.current && !rememberSystemReduceMotion()
     val peakCurveAlpha = animateFloatAsState(
         targetValue = if (previewState.showPeakDanmakuCurve) 1f else 0f,
-        animationSpec = AppMotionTokens.standardSpec(),
+        animationSpec = if (allowMotion) AppMotionTokens.standardSpec() else snap(),
         label = "peak_curve_alpha",
     )
     val chapterAccent = AppContentColors.accent()
@@ -386,17 +387,25 @@ private fun MiniPlayerLayoutFrame(
                 }
             }
 
-            if (chapterSlot == PreviewChapterSlot.TOP) {
+            val allowSlotMotion = LocalComponentMotionEnabled.current && !rememberSystemReduceMotion()
+            val slotEnter = if (allowSlotMotion) fadeIn(AppMotionTokens.standardSpec()) else EnterTransition.None
+            val slotExit = if (allowSlotMotion) fadeOut(AppMotionTokens.standardSpec()) else ExitTransition.None
+
+            androidx.compose.animation.AnimatedVisibility(
+                visible = chapterSlot == PreviewChapterSlot.TOP,
+                enter = slotEnter,
+                exit = slotExit,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = if (controlsVisible) 16.dp else 5.dp,
+                        start = 6.dp,
+                        end = 6.dp,
+                    ),
+            ) {
                 MiniAnimatedChapterStrip(
                     color = chapterColor,
                     progressProvider = progressProvider,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(
-                            top = if (controlsVisible) 16.dp else 5.dp,
-                            start = 6.dp,
-                            end = 6.dp,
-                        ),
                 )
             }
 
@@ -411,17 +420,21 @@ private fun MiniPlayerLayoutFrame(
                     .background(Color.White.copy(alpha = 0.22f)),
             )
 
-            if (chapterSlot == PreviewChapterSlot.BOTTOM) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = chapterSlot == PreviewChapterSlot.BOTTOM,
+                enter = slotEnter,
+                exit = slotExit,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        bottom = if (controlsVisible) 16.dp else 6.dp,
+                        start = 6.dp,
+                        end = 6.dp,
+                    ),
+            ) {
                 MiniAnimatedChapterStrip(
                     color = chapterColor,
                     progressProvider = progressProvider,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(
-                            bottom = if (controlsVisible) 16.dp else 6.dp,
-                            start = 6.dp,
-                            end = 6.dp,
-                        ),
                 )
             }
 
@@ -495,13 +508,16 @@ private fun MiniPlayerLayoutFrame(
                 }
             }
 
-            if (showBottomThinProgress) {
-                Canvas(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(3.dp),
-                ) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showBottomThinProgress,
+                enter = slotEnter,
+                exit = slotExit,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(3.dp),
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
                     drawRect(color = bottomProgressColor.copy(alpha = 0.28f))
                     val progress = progressProvider().coerceIn(0f, 1f)
                     drawRect(
@@ -622,14 +638,15 @@ internal fun FullscreenAspectRatioLivePreview(
     modifier: Modifier = Modifier,
 ) {
     val geometry = remember(aspectRatio) { resolveFullscreenAspectRatioPreviewGeometry(aspectRatio) }
+    val allowMotion = LocalComponentMotionEnabled.current && !rememberSystemReduceMotion()
     val animWidth = animateFloatAsState(
         targetValue = geometry.widthFraction,
-        animationSpec = AppMotionTokens.standardSpec(),
+        animationSpec = if (allowMotion) AppMotionTokens.standardSpec() else snap(),
         label = "aspect_preview_w",
     )
     val animHeight = animateFloatAsState(
         targetValue = geometry.heightFraction,
-        animationSpec = AppMotionTokens.standardSpec(),
+        animationSpec = if (allowMotion) AppMotionTokens.standardSpec() else snap(),
         label = "aspect_preview_h",
     )
     val accent = AppContentColors.accent()
@@ -737,8 +754,17 @@ internal fun FullscreenButtonsLayoutLivePreview(
 ) {
     val accent = AppContentColors.accent()
     val containerColor = AppSurfaceTokens.groupedListContainer()
-    val enterAnim = fadeIn(AppMotionTokens.standardSpec()) + scaleIn(AppMotionTokens.standardSpec(), initialScale = 0.8f)
-    val exitAnim = fadeOut(AppMotionTokens.standardSpec()) + scaleOut(AppMotionTokens.standardSpec(), targetScale = 0.8f)
+    val allowMotion = LocalComponentMotionEnabled.current && !rememberSystemReduceMotion()
+    val enterAnim = if (allowMotion) {
+        fadeIn(AppMotionTokens.standardSpec()) + scaleIn(AppMotionTokens.standardSpec(), initialScale = 0.8f)
+    } else {
+        EnterTransition.None
+    }
+    val exitAnim = if (allowMotion) {
+        fadeOut(AppMotionTokens.standardSpec()) + scaleOut(AppMotionTokens.standardSpec(), targetScale = 0.8f)
+    } else {
+        ExitTransition.None
+    }
 
     Row(
         modifier = modifier
@@ -778,7 +804,7 @@ internal fun FullscreenButtonsLayoutLivePreview(
                     contentAlignment = Alignment.Center,
                 ) {
                     AppIcon(
-                        imageVector = Icons.Outlined.Lock,
+                        imageVector = rememberSettingsSemanticIcon(SettingsIconRole.FULLSCREEN_LOCK),
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(11.dp),
@@ -799,7 +825,7 @@ internal fun FullscreenButtonsLayoutLivePreview(
                     contentAlignment = Alignment.Center,
                 ) {
                     AppIcon(
-                        imageVector = Icons.Outlined.PlayArrow,
+                        imageVector = rememberSettingsSemanticIcon(SettingsIconRole.PLAYBACK),
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(14.dp),
@@ -820,7 +846,7 @@ internal fun FullscreenButtonsLayoutLivePreview(
                     contentAlignment = Alignment.Center,
                 ) {
                     AppIcon(
-                        imageVector = Icons.Outlined.Camera,
+                        imageVector = rememberSettingsSemanticIcon(SettingsIconRole.FULLSCREEN_SCREENSHOT),
                         contentDescription = null,
                         tint = Color.White,
                         modifier = Modifier.size(11.dp),
@@ -860,8 +886,17 @@ internal fun FullscreenTopInfoLayoutLivePreview(
 ) {
     val accent = AppContentColors.accent()
     val containerColor = AppSurfaceTokens.groupedListContainer()
-    val enterAnim = fadeIn(AppMotionTokens.standardSpec()) + scaleIn(AppMotionTokens.standardSpec(), initialScale = 0.85f)
-    val exitAnim = fadeOut(AppMotionTokens.standardSpec()) + scaleOut(AppMotionTokens.standardSpec(), targetScale = 0.85f)
+    val allowMotion = LocalComponentMotionEnabled.current && !rememberSystemReduceMotion()
+    val enterAnim = if (allowMotion) {
+        fadeIn(AppMotionTokens.standardSpec()) + scaleIn(AppMotionTokens.standardSpec(), initialScale = 0.85f)
+    } else {
+        EnterTransition.None
+    }
+    val exitAnim = if (allowMotion) {
+        fadeOut(AppMotionTokens.standardSpec()) + scaleOut(AppMotionTokens.standardSpec(), targetScale = 0.85f)
+    } else {
+        ExitTransition.None
+    }
 
     Row(
         modifier = modifier
@@ -978,7 +1013,7 @@ internal fun FullscreenTopInfoLayoutLivePreview(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 AppIcon(
-                                    imageVector = Icons.Outlined.ThumbUp,
+                                    imageVector = rememberSettingsSemanticIcon(SettingsIconRole.LIKE_INTERACTION),
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(7.dp),

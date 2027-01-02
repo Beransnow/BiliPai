@@ -60,7 +60,7 @@ internal val TELEMETRY_DISCLOSURE_SECTIONS: List<TelemetryDisclosureSection> = l
         items = listOf(
             localizedString(R.string.w16a_tel_s4_b1, "你可以随时关闭「遥测与数据收集」总开关，或单独关闭某一项"),
             localizedString(R.string.w16a_tel_s4_b2, "关闭后立即停止向 Firebase 上报，并清空本地未发送的缓冲事件"),
-            localizedString(R.string.w16a_tel_s4_b3, "「问题排查」中的本地日志导出仅在你手动点击时生成，绝不自动上传"),
+            localizedString(R.string.w16a_tel_s4_b3, "「问题排查」中的本地日志仅在你手动导出时生成与分享，绝不自动上传，也可随时清理"),
         ),
     ),
 )

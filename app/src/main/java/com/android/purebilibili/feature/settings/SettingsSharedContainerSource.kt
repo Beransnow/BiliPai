@@ -63,6 +63,10 @@ internal class SettingsSharedContainerOrigin(
     var capturedSourceLayerHeight: Float = 0f
     var coverFractionInSource: Rect? = null
     var videoCardSourceLayout: VideoCardSourceLayout? = null
+    /** 返回落点重定向为应用内小窗时置 true：保留首页原卡片可见、不叠加原卡片快照、不触发原卡片回弹。 */
+    var redirectsReturnToMiniPlayer by mutableStateOf(false)
+    /** 共享容器缩拢至小窗落位帧时的精准交接回调。 */
+    var onMiniPlayerReturnLanding: (() -> Unit)? = null
 
     /** 只允许当前目的地结束这次捕获。来源仍在列表中时，普通重绘不应再次录制。 */
     fun finishNavigationCapture(bounds: SettingsSharedContainerBounds) {
@@ -85,6 +89,8 @@ internal class SettingsSharedContainerOrigin(
         capturedSourceLayerHeight = 0f
         coverFractionInSource = null
         videoCardSourceLayout = null
+        redirectsReturnToMiniPlayer = false
+        onMiniPlayerReturnLanding = null
     }
 
     /** 退后台或内存裁剪时归还来源快照图层与位图，保留几何归属供回前台后重录或平滑降级。 */

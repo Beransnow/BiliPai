@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -186,7 +187,15 @@ fun SkinCatalogScreen(
     val uiSkinStore = stateHolder.uiSkinStore
     val state by stateHolder.state.collectAsStateWithLifecycle()
     val uiSkinState by rememberUiSkinState(context)
-    var installedPackages by remember { mutableStateOf(uiSkinStore.listInstalledPackages()) }
+    var installedPackages by remember { mutableStateOf<List<InstalledUiSkinPackage>>(emptyList()) }
+
+    LaunchedEffect(context, stateHolder) {
+        val (catalog, installed) = withContext(Dispatchers.IO) {
+            SkinCatalogLoader.loadOrDefault(context) to uiSkinStore.listInstalledPackages()
+        }
+        stateHolder.setCatalog(catalog)
+        installedPackages = installed
+    }
 
     val installedByDisplayName = remember(installedPackages) {
         installedPackages.associateBy { it.displayName }
@@ -269,12 +278,12 @@ fun SkinCatalogScreen(
                     if (UiSkinSurface.PROFILE in installed.manifest.surfaces) {
                         SettingsManager.setProfileBgUseSkin(context, true)
                     }
-                    installed
+                    installed to uiSkinStore.listInstalledPackages()
                 }
             }
-            stateHolder.setInstallResult(result)
-            if (result.isSuccess) {
-                installedPackages = uiSkinStore.listInstalledPackages()
+            stateHolder.setInstallResult(result.map { it.first })
+            result.onSuccess { (_, updatedPackages) ->
+                installedPackages = updatedPackages
                 onInstalledCallback()
             }
         }
@@ -723,8 +732,7 @@ private class SkinCatalogStateHolder(context: Context) {
     val state: StateFlow<SkinCatalogUiState> = _state.asStateFlow()
     private var pendingInstall: PendingSkinInstall? = null
 
-    init {
-        val catalog = SkinCatalogLoader.loadOrDefault(context)
+    fun setCatalog(catalog: SkinCatalog) {
         _state.update { it.copy(loading = false, catalog = catalog) }
     }
 

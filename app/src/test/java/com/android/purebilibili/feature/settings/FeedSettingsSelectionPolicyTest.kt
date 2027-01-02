@@ -40,6 +40,35 @@ class FeedSettingsSelectionPolicyTest {
                 legacyType = SettingsManager.FeedApiType.MOBILE,
             ),
         )
+        assertEquals(
+            listOf(SettingsManager.FeedSource.MOBILE),
+            SettingsManager.decodeFeedSources(raw = null, legacyType = null),
+        )
+        assertEquals(
+            listOf(SettingsManager.FeedSource.MOBILE),
+            SettingsManager.normalizeFeedSources(emptyList()),
+        )
+        assertEquals(SettingsManager.FeedApiType.MOBILE, SettingsManager.FeedApiType.fromValue(-1))
+    }
+
+    @Test
+    fun `official default migration overrides legacy feed sources once and preserves later choices`() {
+        assertEquals(
+            listOf(SettingsManager.FeedSource.MOBILE),
+            SettingsManager.resolveFeedSourcesWithOfficialDefaultMigration(
+                raw = "web,desktop",
+                legacyType = SettingsManager.FeedApiType.WEB,
+                migratedVersion = 0,
+            ),
+        )
+        assertEquals(
+            listOf(SettingsManager.FeedSource.WEB, SettingsManager.FeedSource.DESKTOP),
+            SettingsManager.resolveFeedSourcesWithOfficialDefaultMigration(
+                raw = "web,desktop",
+                legacyType = SettingsManager.FeedApiType.WEB,
+                migratedVersion = SettingsManager.FEED_OFFICIAL_DEFAULT_VERSION,
+            ),
+        )
     }
 
     @Test

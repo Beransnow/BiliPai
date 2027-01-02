@@ -419,7 +419,7 @@
     <string name="w16a_sdesc_perf_preview">View environment info, jank pages, and problem intervals from recent captures with copyable summary</string>
     <string name="w16a_sdesc_perf_history">Stores the last 30 captures locally to inspect page rankings, trends, and baseline comparisons</string>
     <string name="w16a_sdesc_perf_cap">Records scroll and transition performance and saves a diagnostic report when stopped</string>
-    <string name="w16a_sdesc_verbose_log">Captures detailed runtime diagnostics (hiding credentials and watch content) and clears them when turned off</string>
+    <string name="w16a_sdesc_verbose_log">Stores redacted detailed runtime logs locally (up to 256 KB); cleared immediately when disabled while basic error logs remain</string>
     <string name="w16a_sdesc_set_morph">Expands Settings rows with container morph transitions; uses default navigation transitions when off</string>
     <string name="w16a_sdesc_dyn_header_col">Collapses or pins category and creator strips independently when scrolling Dynamics</string>
     <string name="w16a_sdesc_dyn_keep_list">Pull-to-refresh only prepends new posts without reshuffling already-seen items</string>
@@ -636,7 +636,7 @@
     <string name="w16a_tel_s4_t">4. Opt-Out Anytime &amp; Local Logs</string>
     <string name="w16a_tel_s4_b1">You can disable Telemetry entirely or toggle individual categories at any time</string>
     <string name="w16a_tel_s4_b2">Immediately stops reporting to Firebase and clears unsent local buffered events</string>
-    <string name="w16a_tel_s4_b3">Local diagnostic log exports in Diagnostics are only generated manually and never auto-uploaded</string>
+    <string name="w16a_tel_s4_b3">Local diagnostic logs in Troubleshooting are only generated and shared manually, never auto-uploaded, and can be cleared anytime</string>
     <string name="w16a_clr_src_retoned">Re-toned System Wallpaper</string>
     <string name="w16a_unknown_time">Unknown time</string>
     <string name="w16a_bak_dup_file_fmt">Duplicate file in backup: %1$s</string>

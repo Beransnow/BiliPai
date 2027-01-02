@@ -310,7 +310,7 @@
     <string name="w16b_rec_title">启动诊断</string>
     <string name="w16b_rec_headline">应用未能正常启动</string>
     <string name="w16b_rec_desc">检测到连续启动未完成，已暂停首页、播放器和插件初始化。</string>
-    <string name="w16b_rec_log_desc">无需开启增强日志，即可导出已保存的基础错误与崩溃快照。</string>
+    <string name="w16b_rec_log_desc">无需开启详细运行日志，即可导出已保存的基础错误与崩溃快照。</string>
     <string name="w16b_rec_sys_info_fmt">版本：%1$s (%2$d)\n系统：Android %3$s / API %4$d\n设备：%5$s %6$s</string>
     <string name="w16b_rec_export_logs">导出并分享诊断日志</string>
     <string name="w16b_rec_share_pb_btn">分享原始崩溃回溯</string>

@@ -419,7 +419,7 @@
     <string name="w16a_sdesc_perf_preview">檢視近期報告的採集環境、卡頓頁面與問題時段，可複製摘要</string>
     <string name="w16a_sdesc_perf_history">本機儲存最近 30 次採集，依頁面與導覽場景檢視效能排行、趨勢與基準對比</string>
     <string name="w16a_sdesc_perf_cap">開啟採集頁面滑動與切換效能，關閉時儲存報告；包含卡頓排行與人工標記摘要</string>
-    <string name="w16a_sdesc_verbose_log">記錄詳細執行資訊（隱藏憑證與觀看內容），關閉後清除並保留基礎錯誤記錄</string>
+    <string name="w16a_sdesc_verbose_log">僅於本機紀錄去識別化的詳細執行過程（最多 256KB），關閉後立即清除，不影響基礎錯誤日誌</string>
     <string name="w16a_sdesc_set_morph">設定頁入口以項目容器形變展開進入頁面；關閉後使用預設導覽轉場</string>
     <string name="w16a_sdesc_dyn_header_col">瀏覽下方動態時獨立收合或固定分類列與 UP 主列</string>
     <string name="w16a_sdesc_dyn_keep_list">下拉重新整理僅將新動態加至頂部，不重新排列已檢視內容</string>
@@ -636,7 +636,7 @@
     <string name="w16a_tel_s4_t">4. 隨時可關閉與本機記錄邊界</string>
     <string name="w16a_tel_s4_b1">你可隨時關閉「遙測與資料收集」總開關，或單獨關閉某項目</string>
     <string name="w16a_tel_s4_b2">關閉後立即停止向 Firebase 上報，並清空本機未傳送的緩衝事件</string>
-    <string name="w16a_tel_s4_b3">「問題排查」中的本機記錄匯出僅於你手動點擊時產生，絕不自動上傳</string>
+    <string name="w16a_tel_s4_b3">「問題排查」中的本機日誌僅於你手動匯出時產生與分享，絕不自動上傳，也可隨時清理</string>
     <string name="w16a_clr_src_retoned">系統桌布重新調色</string>
     <string name="w16a_unknown_time">未知時間</string>
     <string name="w16a_bak_dup_file_fmt">備份中存在重複檔案：%1$s</string>

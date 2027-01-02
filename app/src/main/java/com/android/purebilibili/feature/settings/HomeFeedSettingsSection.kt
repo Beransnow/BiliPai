@@ -123,7 +123,7 @@ internal fun LiveTabUnifiedSearchPreference() {
         com.android.purebilibili.core.ui.components.AppSwitchPreference(
             title = "直播区使用统一搜索",
             subtitle = "开启后，在首页直播分页点击顶部搜索栏将进入全站通用搜索，不再限定为只搜直播间与主播",
-            icon = rememberSettingsSemanticIcon(SettingsIconRole.KEEP_TOP_SEARCH),
+            icon = rememberSettingsSemanticIcon(SettingsIconRole.LIVE_TAB_UNIFIED_SEARCH),
             checked = enabled,
             onCheckedChange = { value ->
                 scope.launch {
@@ -150,7 +150,7 @@ internal fun SearchHistoryVisibleLimitPreference() {
         com.android.purebilibili.core.ui.components.AppPreference(
             title = "搜索历史默认展示条数",
             subtitle = "超过该条数后，搜索历史会收进固定高度的可滑动盒子内；设为 0 表示不限制",
-            icon = rememberSettingsSemanticIcon(SettingsIconRole.KEEP_TOP_SEARCH),
+            icon = rememberSettingsSemanticIcon(SettingsIconRole.SEARCH_HISTORY_VISIBLE_LIMIT),
             value = if (limit == 0) "不限制" else "$limit 条",
             onClick = {
                 inputText = limit.toString()
@@ -226,7 +226,7 @@ internal fun RecommendDedupeMaxImpressionsPreference() {
         com.android.purebilibili.core.ui.components.AppPreference(
             title = "首页推荐去重次数上限",
             subtitle = "同视频（按 av/BV 归并）在首页推荐流出现达到此次数后隐藏；设为 0 关闭去重",
-            icon = rememberSettingsSemanticIcon(SettingsIconRole.DYNAMIC_RETURN_AUTO_REFRESH),
+            icon = rememberSettingsSemanticIcon(SettingsIconRole.RECOMMEND_DEDUPE_MAX_IMPRESSIONS),
             value = if (config.maxImpressions == 0) "关闭" else "${config.maxImpressions} 次",
             onClick = {
                 maxImpressionsText = config.maxImpressions.toString()
@@ -313,7 +313,7 @@ internal fun RecommendDedupeCooldownDaysPreference() {
         com.android.purebilibili.core.ui.components.AppPreference(
             title = "推荐去重冷却天数",
             subtitle = "达到次数上限后在此天数内不再推荐，到期自动清零计数（当前已记录 $recordedCount 条，点击可清空）",
-            icon = rememberSettingsSemanticIcon(SettingsIconRole.DYNAMIC_RETURN_AUTO_REFRESH),
+            icon = rememberSettingsSemanticIcon(SettingsIconRole.RECOMMEND_DEDUPE_COOLDOWN_DAYS),
             value = "${config.cooldownDays} 天",
             onClick = {
                 cooldownDaysText = config.cooldownDays.toString()
@@ -401,7 +401,7 @@ internal fun RecommendDedupeShowCountBadgePreference() {
         com.android.purebilibili.core.ui.components.AppSwitchPreference(
             title = "显示推荐次数角标",
             subtitle = "在首页推荐视频封面右上角显示小数字标（如 ×3），展示该视频近期被推荐的次数",
-            icon = rememberSettingsSemanticIcon(SettingsIconRole.DYNAMIC_UP_UPDATE_RED_DOT),
+            icon = rememberSettingsSemanticIcon(SettingsIconRole.RECOMMEND_DEDUPE_COUNT_BADGE),
             checked = config.showCountBadge,
             onCheckedChange = { checked ->
                 scope.launch {

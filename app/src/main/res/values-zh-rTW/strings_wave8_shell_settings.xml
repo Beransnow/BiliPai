@@ -41,8 +41,8 @@
     <string name="w8s_update_install">安裝更新</string>
     <string name="w8s_update_now">立即更新</string>
     <string name="w8s_update_later">稍後</string>
-    <string name="w8s_crash_dialog_title">偵測到上次閃退日誌</string>
-    <string name="w8s_crash_dialog_body">應用程式已在私有目錄儲存一份去識別化的當機快照，不會自動上傳或寫入公共下載目錄。現在可以主動分享給開發者排查，也可以關閉提示。</string>
+    <string name="w8s_crash_dialog_title">偵測到上次異常退出</string>
+    <string name="w8s_crash_dialog_body">應用程式已於本機私有目錄儲存一份去識別化的當機日誌快照（不會自動上傳）。你現在可以分享給開發者排查，或稍後於「設定 → 問題排查 → 匯出診斷日誌」中隨時匯出。</string>
     <string name="w8s_speed_long_press_title">長按暫時加速</string>
     <string name="w8s_speed_long_press_select_desc">選擇長按倍速，目前 %1$s</string>
     <string name="w8s_speed_custom_value_format">自訂（%1$s）</string>

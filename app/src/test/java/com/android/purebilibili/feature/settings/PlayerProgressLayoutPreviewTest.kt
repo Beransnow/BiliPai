@@ -224,4 +224,53 @@ class PlayerProgressLayoutPreviewTest {
         )
         assertEquals(0f, instant.topAlpha)
     }
+
+    @Test
+    fun collapsiblePlaybackSectionsAutoExpandOnlyForMatchingSettingIds() {
+        assertTrue(shouldAutoExpandCommentVisualTweaks("playback.comment_avatar_push_enabled"))
+        assertTrue(shouldAutoExpandCommentVisualTweaks("playback.sub_reply_preview_likes_enabled"))
+        assertTrue(shouldAutoExpandCommentVisualTweaks("playback.comment_member_decorations_enabled"))
+        assertTrue(shouldAutoExpandCommentVisualTweaks("playback.image_preview3d_page_enabled"))
+        assertFalse(shouldAutoExpandCommentVisualTweaks("playback.comment_ip_location_enabled"))
+        assertFalse(shouldAutoExpandCommentVisualTweaks(null))
+
+        assertTrue(shouldAutoExpandSpeedHintAppearance("playback.long_press_speed_hint_scale"))
+        assertTrue(shouldAutoExpandSpeedHintAppearance("playback.long_press_speed_hint_alpha"))
+        assertFalse(shouldAutoExpandSpeedHintAppearance("playback.long_press_speed_hint_style"))
+        assertFalse(shouldAutoExpandSpeedHintAppearance(null))
+    }
+
+    @Test
+    fun continuousSpeedPreviewAndArcLyricsRotationRespondSmoothlyToControls() {
+        assertEquals(0.5f, resolveContinuousPreviewSpeed(0f), 0.001f)
+        assertEquals(2.8f, resolveContinuousPreviewSpeed(0.5f), 0.001f)
+        assertEquals(5.0f, resolveContinuousPreviewSpeed(1f), 0.001f)
+
+        assertEquals(
+            0f,
+            resolveArcLyricsPreviewRotationY(
+                style = com.android.purebilibili.core.store.SettingsManager.MusicLyricsUiStyle.CLASSIC,
+                tiltIntensity = com.android.purebilibili.core.store.ArcLyricsTiltIntensity.VIVID,
+                curveDirection = com.android.purebilibili.core.store.ArcLyricsCurveDirection.LEFT,
+            ),
+            0.001f,
+        )
+        val softLeft = resolveArcLyricsPreviewRotationY(
+            style = com.android.purebilibili.core.store.SettingsManager.MusicLyricsUiStyle.ARC,
+            tiltIntensity = com.android.purebilibili.core.store.ArcLyricsTiltIntensity.SOFT,
+            curveDirection = com.android.purebilibili.core.store.ArcLyricsCurveDirection.LEFT,
+        )
+        val vividLeft = resolveArcLyricsPreviewRotationY(
+            style = com.android.purebilibili.core.store.SettingsManager.MusicLyricsUiStyle.ARC,
+            tiltIntensity = com.android.purebilibili.core.store.ArcLyricsTiltIntensity.VIVID,
+            curveDirection = com.android.purebilibili.core.store.ArcLyricsCurveDirection.LEFT,
+        )
+        val vividRight = resolveArcLyricsPreviewRotationY(
+            style = com.android.purebilibili.core.store.SettingsManager.MusicLyricsUiStyle.ARC,
+            tiltIntensity = com.android.purebilibili.core.store.ArcLyricsTiltIntensity.VIVID,
+            curveDirection = com.android.purebilibili.core.store.ArcLyricsCurveDirection.RIGHT,
+        )
+        assertTrue(vividLeft > softLeft && softLeft > 0f)
+        assertEquals(-vividLeft, vividRight, 0.001f)
+    }
 }
