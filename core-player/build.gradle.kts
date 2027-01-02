@@ -26,7 +26,7 @@ dependencies {
     }
     implementation("org.chromium.net:cronet-bundled:500.1.0")
     api("androidx.media3:media3-session:1.11.2")
-    testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
-    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.10.2")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.2")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.14.5")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
 }

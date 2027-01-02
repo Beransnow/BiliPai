@@ -32,7 +32,7 @@ dependencies {
     api("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     api("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     api(libs.androidx.navigationevent.compose)
-    implementation("androidx.savedstate:savedstate-compose:1.4.0")
+    implementation("androidx.savedstate:savedstate-compose:1.5.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
     implementation(libs.miuix.squircle)
     testImplementation(libs.junit)

@@ -469,7 +469,7 @@ dependencies {
     implementation(project(":material-icons"))
     implementation("androidx.compose.animation:animation")
     // Compose UI 1.12+ requires AndroidClipboard for native text selection/paste (#744).
-    implementation("com.mohamedrejeb.richeditor:richeditor-compose:1.3.0")
+    implementation("com.mohamedrejeb.richeditor:richeditor-compose:1.4.0")
 
     // --- 2. Network (网络请求) ---
     implementation("com.squareup.retrofit2:retrofit:3.0.0")
@@ -477,7 +477,7 @@ dependencies {
     implementation("com.squareup.retrofit2:converter-kotlinx-serialization:3.0.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-collections-immutable:0.4.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-collections-immutable:0.5.2")
     // 🔥 Brotli Decompression (for Bilibili Live Danmaku ProtoVer=3)
     implementation("org.brotli:dec:0.1.2")
 
@@ -519,7 +519,7 @@ dependencies {
 
     // Offline article extraction; no WebView or website JavaScript execution.
     implementation("net.dankito.readability4j:readability4j:1.0.8")
-    implementation("org.jsoup:jsoup:1.23.2")
+    implementation("org.jsoup:jsoup:1.24.1")
     // Sandboxed lightweight QuickJS runtime for BPX v2 external extensions.
     implementation("io.github.dokar3:quickjs-kt:1.1.5")
     
@@ -544,30 +544,30 @@ dependencies {
     // 注：FFmpegKit 已于 2025 年停止维护，改用 ExoPlayer 直接播放分离音视频
 
     // --- 6. Database (Room 数据库) ---
-    implementation("androidx.collection:collection:1.5.0")
-    implementation("androidx.paging:paging-common:3.4.2")
+    implementation("androidx.collection:collection:1.7.0")
+    implementation("androidx.paging:paging-common:3.5.3")
     implementation(project(":core-database"))
     // Room runtime/ktx 由 :core-database 通过 api() 传递，KSP 仅在 :core-database 运行
 
     // --- 7. DataStore (本地存储 Cookie/设置) ---
-    implementation("androidx.datastore:datastore-preferences:1.2.1")
+    implementation("androidx.datastore:datastore-preferences:1.3.0")
 
     // --- 8. Utils (工具类) ---
     // 二维码生成
-    implementation("com.google.zxing:core:3.5.4")
+    implementation("com.google.zxing:core:3.6.0")
     // 端侧暂停画面文字识别（GMS 按需下发中文/拉丁模型，零主包模型体积）
     implementation("com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.2")
     // BiliPai 设备间二维码传输扫码
-    implementation("androidx.camera:camera-camera2:1.4.2")
-    implementation("androidx.camera:camera-lifecycle:1.4.2")
-    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("androidx.camera:camera-camera2:1.7.0")
+    implementation("androidx.camera:camera-lifecycle:1.7.0")
+    implementation("androidx.camera:camera-view:1.7.0")
     // Pinyin 拼音转换 (用于模糊搜索)
     // TinyPinyin：内置无声调字典表（常用多音字带上下文消歧），无需初始化、无资源加载。
     // 不用 com.belerweb:pinyin4j:2.5.0——其 jar 内部含重复条目（pom.xml ×2），
     // AGP 9/Kotlin BTAPI 会因 duplicate entry 拒绝编译 classpath。
     implementation("io.github.biezhi:TinyPinyin:2.0.3.RELEASE")
     // Core KTX
-    implementation("androidx.core:core-ktx:1.19.0")
+    implementation("androidx.core:core-ktx:1.20.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-viewmodel-navigation3:$lifecycleVersion")
@@ -596,7 +596,7 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     
     // --- 11. Firebase (崩溃追踪、分析与可选 FCM 自建推送通道) ---
-    implementation(platform("com.google.firebase:firebase-bom:34.12.0"))
+    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
     implementation("com.google.firebase:firebase-crashlytics")
     implementation("com.google.firebase:firebase-analytics") {
         // 避免启动时连接 Play 服务并在服务停用的设备上触发启用通知。
@@ -618,25 +618,25 @@ dependencies {
     // JUnit 4 (兼容旧测试)
     testImplementation("junit:junit:4.13.2")
     // Codec and CDN tests require real Android Base64/Uri, not returnDefaultValues stubs.
-    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation("org.robolectric:robolectric:4.19")
     // 真实 org.json 实现：android.jar 的 org.json 在单测里是桩（returnDefaultValues 下
     // 静默返回空值），CommandDanmakuPolicy 等生产解析路径需要真实实现才能单测。
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20261213")
     // JUnit 5
-    testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
-    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.10.2")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine:5.14.5")
     // JUnit 4 兼容层 (允许 JUnit 5 运行 JUnit 4 测试)
-    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.10.2")
-    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.10.2")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.14.5")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
     // AGP 9 使用内建 Kotlin 2.4；JUnit Platform 下必须使用同版本的 JUnit 5
     // 适配层，否则 kotlin.test.Test 不会落到 JVM 测试注解。
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit5:${libs.versions.kotlin.get()}")
     // MockK for Kotlin mocking
-    testImplementation("io.mockk:mockk:1.13.9")
+    testImplementation("io.mockk:mockk:1.14.13")
     // Coroutines testing
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     // Turbine for Flow testing
-    testImplementation("app.cash.turbine:turbine:1.0.0")
+    testImplementation("app.cash.turbine:turbine:1.2.1")
     
     // --- 13. Android Instrumented Tests ---
     androidTestImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
