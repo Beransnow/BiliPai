@@ -74,9 +74,9 @@ class HomeTopContentSpacingPolicyTest {
 
 
     @Test
-    fun `md3 non glass tightens the reserved tabs to content padding`() {
+    fun `md3 non glass no longer subtracts fixed tightening after matching label mode row height`() {
         assertEquals(
-            12.dp,
+            0.dp,
             resolveHomeTabsToContentTighteningDp(AppUiStyle.MATERIAL3, liquidGlassEnabled = false),
         )
     }

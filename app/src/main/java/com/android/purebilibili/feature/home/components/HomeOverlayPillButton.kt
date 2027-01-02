@@ -20,6 +20,8 @@ import com.android.purebilibili.core.ui.LocalAppThemeConfig
 import com.android.purebilibili.core.ui.blur.LocalAppGlassContainer
 import com.android.purebilibili.core.ui.blur.resolveHomeChromeLiquidGlassEnabled
 import com.android.purebilibili.core.ui.components.AppButton
+import com.android.purebilibili.core.ui.components.appElasticPress
+import com.android.purebilibili.core.ui.components.rememberAppElasticPressState
 import com.android.purebilibili.core.ui.performance.isLowBlurBudgetForced
 import top.yukonga.miuix.kmp.blur.Backdrop
 
@@ -39,6 +41,7 @@ internal fun HomeOverlayPillButton(
     val glass = backdrop != null && refreshOverlayGlassEnabled()
     val shape = AppShapes.container(ContainerLevel.Pill).withGlassCorners(glass)
     val containerColor = AppSurfaceTokens.cardContainer()
+    val elasticState = rememberAppElasticPressState()
     // 玻璃只采样调用方显式提供的内容源；实色路径保留 MD3 和 Miuix 原生按钮。
     CompositionLocalProvider(
         LocalAppGlassContainer provides if (glass) null else LocalAppGlassContainer.current,
@@ -46,14 +49,21 @@ internal fun HomeOverlayPillButton(
         AppButton(
             onClick = onClick,
             modifier = if (glass) {
-                modifier.biliPaiFloatingDockShell(
-                    backdrop = backdrop,
-                    containerColor = containerColor,
-                    pressProgress = 0f,
-                    shape = shape,
-                    lensIntensity = resolveFloatingDockGeometryScale(40f),
-                    liquidGlassTuning = LocalLiquidGlassRenderConfig.current.tuning,
-                )
+                modifier
+                    .appElasticPress(
+                        state = elasticState,
+                        transformInBackdrop = true,
+                    )
+                    .biliPaiFloatingDockShell(
+                        backdrop = backdrop,
+                        interactionLayerBlock = elasticState.layerBlock,
+                        interactionState = elasticState,
+                        containerColor = containerColor,
+                        pressProgress = 0f,
+                        shape = shape,
+                        lensIntensity = resolveFloatingDockGeometryScale(40f),
+                        liquidGlassTuning = LocalLiquidGlassRenderConfig.current.tuning,
+                    )
             } else modifier,
             shape = shape,
             containerColor = if (glass) Color.Transparent else containerColor,

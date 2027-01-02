@@ -90,15 +90,91 @@ internal fun shouldShowRecommendOldContentDivider(
 }
 
 /**
- * 推荐流增量刷新合并后旧内容的保留上限，对齐 PiliPlus：
- * 旧内容超过 [threshold] 条时只保留最新的 [keepCount] 条，防止长期不刷新列表无限膨胀。
- * 返回应保留的旧内容条数（新内容不受影响）。
+ * 推荐流增量刷新合并后旧内容的保留上限：
+ * - 当服务端下发了 `history_cache_size > 0`（对齐官方 Pegasus `config.history_cache_size`，默认 100），
+ *   按服务端上限保留最新历史卡片；
+ * - 否则回退到 BiliPai 默认策略（超过 [threshold] 条时只保留最新的 [keepCount] 条）。
  */
 internal fun resolveHomeRefreshKeptOldItemCount(
     oldCount: Int,
     threshold: Int = 200,
-    keepCount: Int = 50
-): Int = if (oldCount > threshold) keepCount else oldCount
+    keepCount: Int = 50,
+    serverHistoryCacheSize: Int = 0,
+): Int {
+    if (serverHistoryCacheSize > 0) {
+        return oldCount.coerceAtMost(serverHistoryCacheSize)
+    }
+    return if (oldCount > threshold) keepCount else oldCount
+}
+
+/**
+ * 推荐流翻页预加载触发阈值（对齐官方 flj1 的 trigger_loadmore_left_line_num）：
+ * 服务端下发剩余行数 > 0 时按当前列数折算，并安全钳位到 [1..6] 行；未下发时默认提前 2 行。
+ */
+internal fun resolveHomeLoadMorePreloadItemCount(
+    gridColumns: Int,
+    serverTriggerLeftLines: Int = 0,
+): Int {
+    val safeColumns = gridColumns.coerceAtLeast(1)
+    if (serverTriggerLeftLines <= 0) return safeColumns * 2
+    val clampedLines = serverTriggerLeftLines.coerceIn(1, 6)
+    return safeColumns * clampedLines
+}
+
+internal const val HOME_EARLY_PULL_REFRESH_TRIGGER_FRACTION = 0.75f
+internal const val HOME_EARLY_PULL_REFRESH_CANCEL_FRACTION = 0.15f
+
+internal enum class HomeEarlyPullRefreshSignal {
+    NONE,
+    PRELOAD,
+    CANCEL,
+}
+
+/**
+ * 下拉手势提前预刷边沿判定（对齐官方 EarlyRefreshDetector）：
+ * - 手指在推荐页下拉距离越过阈值且尚未进入刷新态 -> 提前发 PULL_DOWN；
+ * - 触发过预刷但未松手进入刷新态、拖回顶部 -> 取消预刷。
+ */
+internal fun resolveHomeEarlyPullRefreshSignal(
+    armed: Boolean,
+    distanceFraction: Float,
+    isRefreshing: Boolean,
+    isRecommendCategory: Boolean,
+): HomeEarlyPullRefreshSignal {
+    if (!isRecommendCategory) return if (armed) HomeEarlyPullRefreshSignal.CANCEL else HomeEarlyPullRefreshSignal.NONE
+    if (isRefreshing) return HomeEarlyPullRefreshSignal.NONE
+    return when {
+        !armed && distanceFraction >= HOME_EARLY_PULL_REFRESH_TRIGGER_FRACTION ->
+            HomeEarlyPullRefreshSignal.PRELOAD
+        armed && distanceFraction <= HOME_EARLY_PULL_REFRESH_CANCEL_FRACTION ->
+            HomeEarlyPullRefreshSignal.CANCEL
+        else -> HomeEarlyPullRefreshSignal.NONE
+    }
+}
+
+internal const val HOME_SERVER_AUTO_REFRESH_MIN_MS = 60_000L
+internal const val HOME_SERVER_AUTO_REFRESH_MAX_MS = 24 * 60 * 60 * 1_000L
+
+/**
+ * 后台切回自动刷新超时：
+ * - 用户显式关闭（<= 0）始终尊重，不被服务端覆盖；
+ * - 用户保持默认档且服务端下发 `auto_refresh_time_by_active > 0` 时采用服务端阈值（安全钳位）；
+ * - 用户自定义分钟数时优先用户设置。
+ */
+internal fun resolveEffectiveHomeBackgroundAutoRefreshTimeoutMs(
+    userMinutes: Int,
+    serverAutoRefreshActiveSec: Long = 0L,
+): Long? {
+    val userTimeoutMs = com.android.purebilibili.core.store.resolveHomeBackgroundAutoRefreshTimeoutMs(userMinutes)
+        ?: return null
+    val isDefaultUserSetting =
+        userMinutes == com.android.purebilibili.core.store.ContentDisplayPreferences.DEFAULT_HOME_BACKGROUND_AUTO_REFRESH_MINUTES
+    if (isDefaultUserSetting && serverAutoRefreshActiveSec > 0L) {
+        return (serverAutoRefreshActiveSec * 1_000L)
+            .coerceIn(HOME_SERVER_AUTO_REFRESH_MIN_MS, HOME_SERVER_AUTO_REFRESH_MAX_MS)
+    }
+    return userTimeoutMs
+}
 
 /**
  * 「上次刷新到这里」分隔条的容器颜色。

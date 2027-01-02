@@ -413,17 +413,29 @@ internal fun HomeScreen(
     val isSubscriptionPluginPersistedEnabled by remember(context) {
         com.android.purebilibili.core.plugin.PluginStore.isEnabledFlow(context, BuiltinPluginIds.SUBSCRIPTION_FEED)
     }.collectAsStateWithLifecycle(initialValue = false)
-    val subscriptionFeedsEnabled = remember(
+    val builtinSubscriptionEnabled = remember(installedPlugins, isSubscriptionPluginPersistedEnabled) {
+        isSubscriptionPluginPersistedEnabled || installedPlugins.any {
+            it.enabled && it.plugin.id == BuiltinPluginIds.SUBSCRIPTION_FEED
+        }
+    }
+    val subscriptionFeedsEnabled by produceState(
+        initialValue = builtinSubscriptionEnabled,
+        context,
         subscriptionRevision,
-        installedPlugins,
-        isSubscriptionPluginPersistedEnabled,
+        builtinSubscriptionEnabled,
         homeTopTabSettings,
     ) {
-        com.android.purebilibili.core.plugin.feed.isSubscriptionPluginOrFeedEnabled(
-            context = context,
-            installedPlugins = installedPlugins,
-            isPluginPersistedEnabled = isSubscriptionPluginPersistedEnabled,
-        )
+        value = if (builtinSubscriptionEnabled) {
+            true
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                com.android.purebilibili.core.plugin.feed.isSubscriptionPluginOrFeedEnabled(
+                    context = context,
+                    installedPlugins = installedPlugins,
+                    isPluginPersistedEnabled = isSubscriptionPluginPersistedEnabled,
+                )
+            }
+        }
     }
     val topTabEntries = remember(homeTopTabSettings, subscriptionFeedsEnabled, windowSizeClass.widthSizeClass) {
         resolveHomeTopTabsForWindow(
@@ -1216,20 +1228,35 @@ internal fun HomeScreen(
         gridStates[currentCategory]
     }
 
-    // 刷新会话（下拉中、请求中、回弹中）由各页面上报，顶栏滚动连接据此不反向收起。
-    // 每页注册自己的读取器；邻页预加载、刷新完成或销毁不覆盖当前页。
+    // 刷新会话（下拉中、请求中、回弹中）由各页 AdaptivePullToRefreshBox 通过 LocalPullToRefreshInteractionRegistrar 上报，
+    // 统一覆盖 Material 3 与 Miuix 原生容器，顶栏滚动连接据此不反向收起。
+    // 每页按 HomeTopTabEntry 隔离；邻页预加载、刷新完成或销毁不覆盖当前页。
     val homeRefreshInteractionProviders = remember {
-        mutableStateMapOf<HomeTopTabEntry, () -> Boolean>()
+        mutableStateMapOf<
+            HomeTopTabEntry,
+            androidx.compose.runtime.snapshots.SnapshotStateList<() -> com.android.purebilibili.core.ui.PullToRefreshInteractionSnapshot>,
+            >()
     }
-    var subscriptionRefreshInteractionActive by remember { mutableStateOf(false) }
-    val homeRefreshInteractionActive = {
+    val homeRefreshInteractionSnapshot: () -> com.android.purebilibili.core.ui.PullToRefreshInteractionSnapshot = {
         val entry = resolveHomeTopTabEntryOrNull(topTabEntries, pagerState.currentPage)
-        if (entry == HomeTopTabEntry.Subscriptions) {
-            subscriptionRefreshInteractionActive
-        } else {
-            homeRefreshInteractionProviders[entry]?.invoke() == true
+        val providers = entry?.let(homeRefreshInteractionProviders::get)
+        var anyRefreshing = false
+        var anyPullActive = false
+        if (providers != null) {
+            for (index in providers.indices) {
+                val snapshot = providers[index]()
+                if (snapshot.isRefreshing) anyRefreshing = true
+                if (snapshot.isPullActive) anyPullActive = true
+                if (anyRefreshing && anyPullActive) break
+            }
         }
+        com.android.purebilibili.core.ui.PullToRefreshInteractionSnapshot(
+            isRefreshing = anyRefreshing,
+            isPullActive = anyPullActive,
+        )
     }
+    val homeRefreshInteractionActive = { homeRefreshInteractionSnapshot().isActive }
+    val homeRefreshPullActive = { homeRefreshInteractionSnapshot().isPullActive }
     TrackPerformanceHomeInteraction(PerformanceHomeSignal.FEED_REFRESH) {
         isTopLevelActive && homeRefreshInteractionActive()
     }
@@ -1266,6 +1293,7 @@ internal fun HomeScreen(
         partitionListState = partitionListState,
         revealLocked = headerScrollState.revealLocked,
         refreshInteractionActiveProvider = homeRefreshInteractionActive,
+        refreshPullActiveProvider = homeRefreshPullActive,
         headerOffsetProvider = headerOffsetProvider,
         globalScrollOffset = globalScrollOffset,
         onHeaderOffsetChanged = { offsetPx, shouldAnimate ->
@@ -1678,9 +1706,28 @@ internal fun HomeScreen(
                         val activePageWork = remember(parentWork, pageEligible) {
                             derivedStateOf { parentWork.value && pageEligible.value }
                         }
+                        val pageEntry = resolveHomeTopTabEntryOrNull(topTabEntries, page)
+                        val pageRefreshRegistrar: ((() -> com.android.purebilibili.core.ui.PullToRefreshInteractionSnapshot) -> () -> Unit)? =
+                            remember(pageEntry, homeRefreshInteractionProviders) {
+                                pageEntry?.let { entry ->
+                                    registrar@{ provider: () -> com.android.purebilibili.core.ui.PullToRefreshInteractionSnapshot ->
+                                        val list = homeRefreshInteractionProviders.getOrPut(entry) {
+                                            mutableStateListOf()
+                                        }
+                                        list.add(provider)
+                                        return@registrar {
+                                            list.remove(provider)
+                                            if (list.isEmpty()) {
+                                                homeRefreshInteractionProviders.remove(entry)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         CompositionLocalProvider(
                             // AppHorizontalPager owns scroll state. Home adds visibility and overlay gates.
                             com.android.purebilibili.core.ui.LocalVisualWorkAllowed provides activePageWork,
+                            com.android.purebilibili.core.ui.LocalPullToRefreshInteractionRegistrar provides pageRefreshRegistrar,
                             LocalProgressiveBackdropExposed provides
                                 (LocalProgressiveBackdropExposed.current && pageExposed),
                             LocalChromeBackdropRecordingAllowed provides
@@ -1731,7 +1778,6 @@ internal fun HomeScreen(
                                         end = AppSpacingTokens.Large,
                                     ),
                                     scrollToTopRequestId = subscriptionScrollToTopRequestId,
-                                    onRefreshInteractionActiveChanged = { subscriptionRefreshInteractionActive = it },
                                     listState = subscriptionListState,
                                     gridColumns = effectiveGridColumns,
                                     pinchEnabled = !isSingleColumnMode && homeSettings.gridColumnPinchEnabled,
@@ -1816,20 +1862,6 @@ internal fun HomeScreen(
                         val pullRefreshState = rememberPullToRefreshState()
                         val isPageRefreshing = isRefreshing && currentCategory == category
                         val currentPageRefreshing by rememberUpdatedState(isPageRefreshing)
-                        val refreshInteractionProvider = remember(pullRefreshState) {
-                            {
-                                currentPageRefreshing || pullRefreshState.distanceFraction > 0f ||
-                                    pullRefreshState.isAnimating
-                            }
-                        }
-                        DisposableEffect(entry, refreshInteractionProvider) {
-                            homeRefreshInteractionProviders[entry] = refreshInteractionProvider
-                            onDispose {
-                                if (homeRefreshInteractionProviders[entry] === refreshInteractionProvider) {
-                                    homeRefreshInteractionProviders.remove(entry)
-                                }
-                            }
-                        }
                         val animatedDragOffsetFraction = rememberHomePullContentOffset(
                             state = pullRefreshState,
                             isRefreshing = isPageRefreshing,
@@ -1842,13 +1874,48 @@ internal fun HomeScreen(
                                     pullRefreshState.distanceFraction > 0f ||
                                     isPageRefreshing),
                         )
-                        LaunchedEffect(pullRefreshState, isTopLevelActive) {
+                        LaunchedEffect(pullRefreshState, isTopLevelActive, category) {
                             if (!isTopLevelActive) return@LaunchedEffect
-                            snapshotFlow { pullRefreshState.distanceFraction > 0f }
-                                .distinctUntilChanged()
-                                .collect { pulling ->
-                                    if (pulling) recoverHomeInteractionGates()
+                            var wasPulling = false
+                            var earlyRefreshArmed = false
+                            try {
+                                snapshotFlow {
+                                    Triple(
+                                        pullRefreshState.distanceFraction > 0f,
+                                        pullRefreshState.distanceFraction,
+                                        currentPageRefreshing,
+                                    )
+                                }.collect { (pulling, distanceFraction, refreshing) ->
+                                    if (pulling && !wasPulling) recoverHomeInteractionGates()
+                                    wasPulling = pulling
+                                    if (refreshing) {
+                                        earlyRefreshArmed = false
+                                    } else {
+                                        when (
+                                            resolveHomeEarlyPullRefreshSignal(
+                                                armed = earlyRefreshArmed,
+                                                distanceFraction = distanceFraction,
+                                                isRefreshing = false,
+                                                isRecommendCategory = category == HomeCategory.RECOMMEND,
+                                            )
+                                        ) {
+                                            HomeEarlyPullRefreshSignal.PRELOAD -> {
+                                                earlyRefreshArmed = true
+                                                viewModel.preloadPullDownRefresh(category)
+                                            }
+                                            HomeEarlyPullRefreshSignal.CANCEL -> {
+                                                earlyRefreshArmed = false
+                                                viewModel.cancelPreloadedPullDownRefresh()
+                                            }
+                                            HomeEarlyPullRefreshSignal.NONE -> Unit
+                                        }
+                                    }
                                 }
+                            } finally {
+                                if (earlyRefreshArmed && !currentPageRefreshing) {
+                                    viewModel.cancelPreloadedPullDownRefresh()
+                                }
+                            }
                         }
 
                         //  Defers calculation to graphicsLayer
@@ -1896,6 +1963,12 @@ internal fun HomeScreen(
                             onRefresh = refreshPage,
                             state = pullRefreshState,
                             indicatorTopInset = embeddedPageTopPadding,
+                            onEarlyRefreshIntentChange = if (category == HomeCategory.RECOMMEND) {
+                                { preload ->
+                                    if (preload) viewModel.preloadPullDownRefresh(category)
+                                    else viewModel.cancelPreloadedPullDownRefresh()
+                                }
+                            } else null,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .nestedScroll(pullRecoveryNestedScroll),
@@ -2450,9 +2523,15 @@ private suspend fun executeHomeScrollRequest(
                     }
                 }
                 if (shouldRefresh && requestIsCurrent()) {
+                    val trigger = if (request == HomeScrollRequest.SCROLL_TO_TOP_AND_REFRESH) {
+                        com.android.purebilibili.data.repository.HomeFeedRefreshTrigger.TOP_REFRESH_BUTTON
+                    } else {
+                        com.android.purebilibili.data.repository.HomeFeedRefreshTrigger.TAB_CLICK
+                    }
                     viewModel.refresh(
-                        activeCategory,
-                        identity.popularSubCategory ?: fallbackPopularSubCategoryProvider(),
+                        category = activeCategory,
+                        popularSubCategory = identity.popularSubCategory ?: fallbackPopularSubCategoryProvider(),
+                        refreshTrigger = trigger,
                     )
                 }
             }
@@ -2809,6 +2888,9 @@ private fun HomeScreenCategoryPageHost(
         { viewModel.clearTodayWatchNegativeFeedback() }
     }
     var guestLoginBannerDismissed by rememberSaveable { mutableStateOf(false) }
+    val recommendLoadMoreLeftLines by viewModel.recommendLoadMoreLeftLines.collectAsHomeFeedState(
+        pageWorkCollectUpdates && category == HomeCategory.RECOMMEND
+    )
 
     HomeTodayWatchContentHost(viewModel, category, pageWorkCollectUpdates) { todayWatch ->
         HomeCategoryPageContent(
@@ -2840,6 +2922,7 @@ private fun HomeScreenCategoryPageHost(
                 derivedStateOf { pagerState.isScrollInProgress }
             },
             gridColumns = effectiveGridColumns,
+            loadMoreLeftLines = if (category == HomeCategory.RECOMMEND) recommendLoadMoreLeftLines else 0,
             cardLayout = homeFeedCardLayout,
             cardWidthDp = cardWidthDp,
             contentPadding = pageContentPadding,
@@ -4056,11 +4139,13 @@ private fun rememberHomeTopChromeMetricsState(
     val searchToTabsSpacingDp = homeTopSearchMetrics.tabsSpacing
     val tabRowHeightDp = resolveEffectiveHomeTabRowHeight(
         hideTopTabs = effectiveHomeSettings.hideTopTabs,
-        defaultTabRowHeight = if (topTabStyle.floating) {
-            homeTopPresetStyle.tabRowHeightFloating
-        } else {
-            homeTopPresetStyle.tabRowHeightDocked
-        },
+        defaultTabRowHeight = com.android.purebilibili.feature.home.components.resolveHomeTopTabRowHeight(
+            isTabFloating = topTabStyle.floating,
+            chromePolicy = topChromePolicy,
+            labelMode = homeSettings.topTabLabelMode,
+            liquidGlassEnabled = homePerformanceConfig.topBarLiquidGlassEnabled,
+            uiStyle = appUiStyle,
+        ),
     )
     val searchCollapseDistanceDp = resolveHomeTopSearchScrollDistance(
         searchBarHeight = searchBarHeightDp,

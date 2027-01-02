@@ -1,9 +1,10 @@
 package com.android.purebilibili.data.repository
 
 import com.android.purebilibili.core.network.AppSignUtils
-import com.android.purebilibili.core.store.HomeFeedCardStyle
 import com.android.purebilibili.core.store.TokenManager
+import com.android.purebilibili.data.model.response.MobileFeedItem
 import com.android.purebilibili.data.model.response.VideoItem
+import com.android.purebilibili.feature.home.resolveHomeFeedFlush
 import kotlinx.coroutines.CancellationException
 import org.junit.Test
 import kotlin.test.assertEquals
@@ -16,12 +17,28 @@ import kotlin.test.assertTrue
 class HomeFeedRequestPolicyTest {
     @Test
     fun legacyLoginRetainsPhoneIdentityAndRequestsWideCovers() {
-        val initial = buildSignedHomePhoneFeedParams(idx = 0, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV, timestampSec = 123L)
-        val next = buildSignedHomePhoneFeedParams(idx = 3, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV, flush = HOME_FEED_FLUSH_PULL_UP, timestampSec = 124L)
+        val initial = buildSignedHomePhoneFeedParams(
+            idx = 0L,
+            accessToken = "test-token",
+            platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV,
+            timestampSec = 123L,
+            loginEvent = 2,
+            openEvent = HomeFeedOpenEvent.COLD.wireValue,
+            bannerHash = "abc123",
+            network = "mobile",
+        )
+        val next = buildSignedHomePhoneFeedParams(
+            idx = 3L,
+            accessToken = "test-token",
+            platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV,
+            flush = HOME_FEED_FLUSH_PULL_UP,
+            timestampSec = 124L,
+            network = "wifi",
+        )
         assertEquals(AppSignUtils.TV_APP_KEY, initial["appkey"])
         assertEquals("android", initial["mobi_app"])
         assertEquals("android", initial["device"])
-        assertEquals("8130300", initial["build"])
+        assertEquals("8430300", initial["build"])
         assertEquals("test-token", initial["access_key"])
         assertEquals("true", initial["pull"])
         assertEquals("false", next["pull"])
@@ -30,15 +47,22 @@ class HomeFeedRequestPolicyTest {
         assertNull(next["ps"])
         assertEquals("4", initial["column"])
         assertEquals("4", next["column"])
-        assertEquals("5", initial["flush"])
+        assertEquals("0", initial["flush"])
+        assertEquals("2", initial["login_event"])
+        assertEquals("cold", initial["open_event"])
+        assertEquals("abc123", initial["banner_hash"])
+        assertEquals("mobile", initial["network"])
         assertEquals("8", next["flush"])
+        assertEquals("0", next["login_event"])
+        assertEquals("", next["open_event"])
+        assertEquals("wifi", next["network"])
         assertEquals("124", next["ts"])
     }
 
     @Test
     fun manualRefreshRemainsPullEvenAfterPaginationAdvanced() {
         val refresh = buildSignedHomePhoneFeedParams(
-            idx = 7, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID,
+            idx = 7L, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID,
             flush = HOME_FEED_FLUSH_PULL_DOWN, timestampSec = 123L,
         )
         assertEquals("true", refresh["pull"])
@@ -48,8 +72,8 @@ class HomeFeedRequestPolicyTest {
 
     @Test
     fun androidCredentialUsesItsOwnAppKeyAndSignature() {
-        val android = buildSignedHomePhoneFeedParams(idx = 0, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID, timestampSec = 123L)
-        val tv = buildSignedHomePhoneFeedParams(idx = 0, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV, timestampSec = 123L)
+        val android = buildSignedHomePhoneFeedParams(idx = 0L, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID, timestampSec = 123L)
+        val tv = buildSignedHomePhoneFeedParams(idx = 0L, accessToken = "test-token", platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV, timestampSec = 123L)
         assertEquals(AppSignUtils.ANDROID_APP_KEY, android["appkey"])
         assertNotEquals(tv["sign"], android["sign"])
         assertEquals(AppSignUtils.signForAndroidApi(android - "sign")["sign"], android["sign"])
@@ -58,25 +82,37 @@ class HomeFeedRequestPolicyTest {
     @Test
     fun blankUnknownAndHdCredentialsCannotUsePhoneSigning() {
         assertFailsWith<IllegalArgumentException> {
-            buildSignedHomePhoneFeedParams(0, " ", TokenManager.ACCESS_TOKEN_PLATFORM_TV)
+            buildSignedHomePhoneFeedParams(0L, " ", TokenManager.ACCESS_TOKEN_PLATFORM_TV)
         }
         for (platform in listOf(TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID_HD, "unknown")) {
             assertFailsWith<IllegalArgumentException> {
-                buildSignedHomePhoneFeedParams(0, "test-token", platform)
+                buildSignedHomePhoneFeedParams(0L, "test-token", platform)
             }
         }
     }
 
     @Test
-    fun hdSigningUsesPhoneParametersAndOptionalAccessToken() {
-        val initial = buildSignedHomeHdCredentialFeedParams(0, null, timestampSec = 123L)
-        val next = buildSignedHomeHdCredentialFeedParams(1, "test-token", timestampSec = 124L)
+    fun hdSigningUsesOfficialParametersAndOptionalAccessToken() {
+        val initial = buildSignedHomeHdCredentialFeedParams(
+            pageIndex = 0L,
+            accessToken = null,
+            timestampSec = 123L,
+            loginEvent = 1,
+            openEvent = HomeFeedOpenEvent.COLD.wireValue,
+            bannerHash = "bh1",
+            network = "mobile",
+        )
+        val next = buildSignedHomeHdCredentialFeedParams(1L, "test-token", timestampSec = 124L)
 
         assertEquals("android_hd", initial["mobi_app"])
         assertEquals("pad", initial["device"])
         assertEquals("2001100", initial["build"])
         assertEquals("4", initial["column"])
-        assertEquals("5", initial["flush"])
+        assertEquals("0", initial["flush"])
+        assertEquals("1", initial["login_event"])
+        assertEquals("cold", initial["open_event"])
+        assertEquals("bh1", initial["banner_hash"])
+        assertEquals("mobile", initial["network"])
         assertNull(initial["window_size_type"])
         assertEquals("0", initial["idx"])
         assertEquals("true", initial["pull"])
@@ -92,7 +128,7 @@ class HomeFeedRequestPolicyTest {
     @Test
     fun bothMobileRoutesSendActualGridColumns() {
         val phone = buildSignedHomePhoneFeedParams(
-            idx = 3,
+            idx = 3L,
             accessToken = "test-token",
             platform = TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID,
             columns = 5,
@@ -100,7 +136,7 @@ class HomeFeedRequestPolicyTest {
             timestampSec = 123L,
         )
         val hd = buildSignedHomeHdCredentialFeedParams(
-            pageIndex = 0,
+            pageIndex = 0L,
             accessToken = null,
             timestampSec = 123L,
             columns = 5,
@@ -109,18 +145,18 @@ class HomeFeedRequestPolicyTest {
         assertEquals("4", hd["column"])
         assertEquals(
             "4",
-            buildSignedHomePhoneFeedParams(0, "test-token", TokenManager.ACCESS_TOKEN_PLATFORM_TV, columns = 20)["column"],
+            buildSignedHomePhoneFeedParams(0L, "test-token", TokenManager.ACCESS_TOKEN_PLATFORM_TV, columns = 20)["column"],
         )
         assertEquals(
             "1",
-            buildSignedHomeHdCredentialFeedParams(0, null, columns = 0)["column"],
+            buildSignedHomeHdCredentialFeedParams(0L, null, columns = 0)["column"],
         )
     }
 
     @Test
     fun fourThreeCoverStyleAsksServerForFourThreeCovers() {
         val phone = buildSignedHomePhoneFeedParams(
-            idx = 0,
+            idx = 0L,
             accessToken = "test-token",
             platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV,
             columns = 1,
@@ -130,7 +166,7 @@ class HomeFeedRequestPolicyTest {
         assertEquals("2", phone["column"])
 
         val widePhone = buildSignedHomePhoneFeedParams(
-            idx = 0,
+            idx = 0L,
             accessToken = "test-token",
             platform = TokenManager.ACCESS_TOKEN_PLATFORM_TV,
             columns = 1,
@@ -139,7 +175,7 @@ class HomeFeedRequestPolicyTest {
         assertEquals("1", widePhone["column"])
 
         val hd = buildSignedHomeHdCredentialFeedParams(
-            pageIndex = 0,
+            pageIndex = 0L,
             accessToken = "test-token",
             columns = 1,
             timestampSec = 123L,
@@ -234,32 +270,107 @@ class HomeFeedRequestPolicyTest {
     @Test
     fun sourceCursorsAdvanceOnlySucceededSources() {
         val initial = HomeFeedSourceCursors()
-        assertEquals(0, initial.indexFor(HomeFeedSource.WEB))
-        assertEquals(0, initial.indexFor(HomeFeedSource.DESKTOP))
+        assertEquals(0L, initial.indexFor(HomeFeedSource.WEB))
+        assertEquals(0L, initial.indexFor(HomeFeedSource.DESKTOP))
 
         val afterPartial = initial.advance(setOf(HomeFeedSource.WEB, HomeFeedSource.DESKTOP))
-        assertEquals(1, afterPartial.indexFor(HomeFeedSource.WEB))
-        assertEquals(1, afterPartial.indexFor(HomeFeedSource.DESKTOP))
-        assertEquals(0, afterPartial.indexFor(HomeFeedSource.MOBILE))
+        assertEquals(1L, afterPartial.indexFor(HomeFeedSource.WEB))
+        assertEquals(1L, afterPartial.indexFor(HomeFeedSource.DESKTOP))
+        assertEquals(0L, afterPartial.indexFor(HomeFeedSource.MOBILE))
 
         val restored = HomeFeedSourceCursors.fromStorageMap(afterPartial.toStorageMap())
         assertEquals(afterPartial, restored)
     }
 
     @Test
-    fun mobileFeedCursorUsesLastCardIdx() {
+    fun mobileFeedCursorUsesTopCardLongIdxAndPreservesTopOnLoadMore() {
+        val largeTopIdx = 3_797_308_814L
+        val largeBottomIdx = 3_797_308_805L
         val mobile = listOf(
-            VideoItem(id = 1797308814L, bvid = "BV1"),
-            VideoItem(id = 1797308805L, bvid = "BV2"),
+            VideoItem(id = largeTopIdx, bvid = "BV1"),
+            VideoItem(id = largeBottomIdx, bvid = "BV2"),
         )
         val page = mergeOrderedHomeFeedResults(
             listOf(HomeFeedSource.MOBILE to Result.success(mobile))
         ).getOrThrow()
 
-        assertEquals(1797308805, page.nextSourceCursors[HomeFeedSource.MOBILE])
-        val next = HomeFeedSourceCursors().advance(page.succeededSources, page.nextSourceCursors)
-        assertEquals(1797308805, next.indexFor(HomeFeedSource.MOBILE))
+        assertEquals(largeTopIdx, page.nextSourceCursors[HomeFeedSource.MOBILE])
+        val afterFirst = HomeFeedSourceCursors().advance(page.succeededSources, page.nextSourceCursors)
+        assertEquals(largeTopIdx, afterFirst.indexFor(HomeFeedSource.MOBILE))
         assertNull(resolveNextHomeFeedCursor(HomeFeedSource.WEB, mobile))
+
+        // 上滑加载更多返回较小 idx 时，游标继续保持顶部第一张卡的水位线（对齐官方 PegasusViewModel.I1）。
+        val olderBatch = listOf(
+            VideoItem(id = 3_797_308_790L, bvid = "BV3"),
+            VideoItem(id = 3_797_308_780L, bvid = "BV4"),
+        )
+        val loadMorePage = mergeOrderedHomeFeedResults(
+            orderedResults = listOf(HomeFeedSource.MOBILE to Result.success(olderBatch)),
+            isLoadMore = true,
+            currentCursors = afterFirst,
+        ).getOrThrow()
+        assertEquals(largeTopIdx, loadMorePage.nextSourceCursors[HomeFeedSource.MOBILE])
+    }
+
+    @Test
+    fun sessionTrackerEmitsOneShotColdHotLoginEventsAndIsolatesBannerHashByAccount() {
+        val tracker = HomeFeedSessionTracker()
+        val first = tracker.consumeForRequest("gen1:100", loggedIn = true, flush = HOME_FEED_FLUSH_NORMAL)
+        assertEquals(HomeFeedSessionSignals(loginEvent = 2, openEvent = "cold", bannerHash = ""), first)
+
+        tracker.updateBannerHash("gen1:100", "hash-v1")
+        val second = tracker.consumeForRequest("gen1:100", loggedIn = true, flush = HOME_FEED_FLUSH_PULL_DOWN)
+        assertEquals(HomeFeedSessionSignals(loginEvent = 0, openEvent = "", bannerHash = "hash-v1"), second)
+
+        tracker.markHotResume("gen1:100")
+        val hot = tracker.consumeForRequest("gen1:100", loggedIn = true, flush = HOME_FEED_FLUSH_AUTO_BACKGROUND)
+        assertEquals(HomeFeedSessionSignals(loginEvent = 0, openEvent = "hot", bannerHash = "hash-v1"), hot)
+
+        val afterHot = tracker.consumeForRequest("gen1:100", loggedIn = true, flush = HOME_FEED_FLUSH_PULL_UP)
+        assertEquals(HomeFeedSessionSignals(loginEvent = 0, openEvent = "", bannerHash = "hash-v1"), afterHot)
+
+        // 切号后重置冷启标记与 banner_hash，未登录发送 login_event=1。
+        val switched = tracker.consumeForRequest("gen2:0", loggedIn = false, flush = HOME_FEED_FLUSH_LOGIN_CHANGE)
+        assertEquals(HomeFeedSessionSignals(loginEvent = 1, openEvent = "cold", bannerHash = ""), switched)
+
+        // 下拉预刷 peekForPreload 不应提前消耗待发的 hot 标记，只透传当前 banner_hash。
+        tracker.updateBannerHash("gen2:0", "hash-v2")
+        tracker.markHotResume("gen2:0")
+        assertEquals(HomeFeedSessionSignals(loginEvent = 0, openEvent = "", bannerHash = "hash-v2"), tracker.peekForPreload("gen2:0"))
+        assertEquals(
+            HomeFeedSessionSignals(loginEvent = 0, openEvent = "hot", bannerHash = "hash-v2"),
+            tracker.consumeForRequest("gen2:0", loggedIn = false, flush = HOME_FEED_FLUSH_AUTO_BACKGROUND),
+        )
+    }
+
+    @Test
+    fun loggedInCookieSessionDoesNotDegradeToAnonymousMobileFeed() {
+        assertTrue(shouldAllowAnonymousMobileFeed(allowAnonymous = true, hasCookieSession = false))
+        assertEquals(false, shouldAllowAnonymousMobileFeed(allowAnonymous = true, hasCookieSession = true))
+        assertEquals(false, shouldAllowAnonymousMobileFeed(allowAnonymous = false, hasCookieSession = false))
+    }
+
+    @Test
+    fun extractBannerHashFindsFirstNonBlankItemHash() {
+        val items = listOf(
+            MobileFeedItem(cardType = "small_cover_v2", hash = ""),
+            MobileFeedItem(cardType = "banner_v8", hash = "  banner-xyz  "),
+            MobileFeedItem(cardType = "banner_v8", hash = "ignored"),
+        )
+        assertEquals("banner-xyz", extractMobileFeedBannerHash(items))
+        assertNull(extractMobileFeedBannerHash(listOf(MobileFeedItem(hash = "   "))))
+    }
+
+    @Test
+    fun resolveHomeFeedFlushMatchesOfficialPegasusFlushMapping() {
+        assertEquals(0, resolveHomeFeedFlush(isLoadMore = false, isManualRefresh = false, HomeFeedRefreshTrigger.INITIAL))
+        assertEquals(1, resolveHomeFeedFlush(isLoadMore = false, isManualRefresh = true, HomeFeedRefreshTrigger.AUTO_BACKGROUND))
+        assertEquals(2, resolveHomeFeedFlush(isLoadMore = false, isManualRefresh = false, HomeFeedRefreshTrigger.SWITCH_STYLE))
+        assertEquals(5, resolveHomeFeedFlush(isLoadMore = false, isManualRefresh = true, HomeFeedRefreshTrigger.TAB_CLICK))
+        assertEquals(6, resolveHomeFeedFlush(isLoadMore = false, isManualRefresh = true, HomeFeedRefreshTrigger.PULL_DOWN))
+        assertEquals(7, resolveHomeFeedFlush(isLoadMore = false, isManualRefresh = true, HomeFeedRefreshTrigger.TOP_REFRESH_BUTTON))
+        assertEquals(8, resolveHomeFeedFlush(isLoadMore = true, isManualRefresh = false, HomeFeedRefreshTrigger.PULL_DOWN))
+        assertEquals(21, resolveHomeFeedFlush(isLoadMore = false, isManualRefresh = false, HomeFeedRefreshTrigger.LOGIN_CHANGE))
     }
 
     @Test

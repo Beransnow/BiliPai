@@ -364,4 +364,72 @@ class HomePreloadPolicyTest {
 
         assertNull(state.consumeOrAwait(session))
     }
+
+    @Test
+    fun earlyPullDownRefreshCommitsMatchingInFlightPreloadAndCancelsOnMismatchOrDragBack() = runTest {
+        val session = HomePreloadSession(AccountSessionIdentity(101L, 1L))
+        val key = HomeEarlyPullRefreshKey(
+            session = session,
+            wideMobileCovers = true,
+            columns = 2,
+            refreshCount = 12,
+            sourceCursors = HomeFeedSourceCursors(mapOf(HomeFeedSource.MOBILE to 1000L)),
+            idx = 1,
+        )
+        val state = HomeEarlyPullRefreshState<List<VideoItem>>()
+        val gate = CompletableDeferred<Unit>()
+        var calls = 0
+
+        assertTrue(state.preload(backgroundScope, key) {
+            calls++
+            gate.await()
+            Result.success(listOf(VideoItem(bvid = "early-1")))
+        })
+        // 同一键未取消时重复触发不发第二次请求。
+        assertFalse(state.preload(backgroundScope, key) {
+            calls++
+            Result.success(listOf(VideoItem(bvid = "dup")))
+        })
+        assertTrue(state.hasPendingFor(key))
+
+        val committed = async { state.consumeOrAwait(key) }
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("early-1", committed.await()?.getOrThrow()?.single()?.bvid)
+        assertEquals(1, calls)
+        assertNull(state.consumeOrAwait(key))
+
+        // 手指拖回取消后不再命中，且在途协程被取消。
+        var cancelled = false
+        assertTrue(state.preload(backgroundScope, key) {
+            try {
+                awaitCancellation()
+            } catch (e: CancellationException) {
+                cancelled = true
+                throw e
+            }
+        })
+        runCurrent()
+        state.cancel()
+        runCurrent()
+        assertTrue(cancelled)
+        assertNull(state.consumeOrAwait(key))
+
+        // 切号或游标变化导致键失配时拒绝消费并取消旧预刷。
+        var staleCancelled = false
+        assertTrue(state.preload(backgroundScope, key) {
+            try {
+                awaitCancellation()
+            } catch (e: CancellationException) {
+                staleCancelled = true
+                throw e
+            }
+        })
+        runCurrent()
+        val otherAccountKey = key.copy(session = HomePreloadSession(AccountSessionIdentity(202L, 2L)))
+        assertNull(state.consumeOrAwait(otherAccountKey))
+        runCurrent()
+        assertTrue(staleCancelled)
+    }
 }

@@ -377,12 +377,16 @@ internal fun BottomBarFloatingSegmentedControl(
                     ) else Modifier
                 )
                 // 左右按外壳收口，上下与采样层共享形变余量，避免放大指示器被静态行高截断。
-                // 不改变槽位尺寸、滚动范围或原生路径。
+                // 液态玻璃模式禁用外层平移 overscrollEffect，避免过滚位移把文字与指示器推出胶囊外壳并露出右侧空白；
+                // 原生路径保留默认 overscrollEffect。
                 .bottomBarMatchedCaptureOverflow(
                     horizontalInset = captureInsets.horizontalDp.dp,
                     verticalInset = captureInsets.verticalDp.dp,
                 )
-                .horizontalScroll(scrollState)
+                .horizontalScroll(
+                    state = scrollState,
+                    overscrollEffect = if (liquidGlassEnabled) null else androidx.compose.foundation.rememberOverscrollEffect(),
+                )
                 .padding(
                     horizontal = captureInsets.horizontalDp.dp,
                     vertical = captureInsets.verticalDp.dp,

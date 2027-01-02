@@ -22,6 +22,7 @@ internal fun HomeFeedPullToRefreshBox(
     state: PullToRefreshState,
     indicatorTopInset: State<Dp>,
     modifier: Modifier = Modifier,
+    onEarlyRefreshIntentChange: ((Boolean) -> Unit)? = null,
     indicator: @Composable BoxScope.(Dp) -> Unit,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -32,6 +33,7 @@ internal fun HomeFeedPullToRefreshBox(
         state = state,
         indicatorTopInset = topInset,
         modifier = modifier,
+        onEarlyRefreshIntentChange = onEarlyRefreshIntentChange,
         indicator = { indicator(topInset) },
         content = content,
     )

@@ -61,15 +61,11 @@ internal fun resolveHomeHeaderAutoCollapseDistancePx(
 /**
  * 顶 Tab 与首个内容的紧凑收紧量。
  *
- * 顶部 Dock 的槽位沿用底栏 Dock 的 64dp 壳高,而 MD3 非玻璃下的可见下划线行明显矮于
- * 该槽位,导致 Tab 下划线与内容之间出现额外的空隙。MD3 非玻璃时从预留 padding 中
- * 收紧这一差值;玻璃 Dock 与 MIUIX 的可见壳高与槽位一致,不收紧。
+ * 非玻璃 MD3 的顶部 Tab 槽位高度已按 `labelMode` 直接采用 `resolveMd3TopTabVisualSpec().rowHeight`
+ * （仅文字/仅图标 32/36dp，图文 48/52dp），与可见下划线行一致，不再事后硬扣固定收紧量，
+ * 避免图文模式下划线越界覆盖下方视频卡片。
  */
 internal fun resolveHomeTabsToContentTighteningDp(
-    uiStyle: AppUiStyle,
-    liquidGlassEnabled: Boolean,
-): Dp = if (uiStyle == AppUiStyle.MATERIAL3 && !liquidGlassEnabled) {
-    12.dp
-} else {
-    0.dp
-}
+    @Suppress("UNUSED_PARAMETER") uiStyle: AppUiStyle,
+    @Suppress("UNUSED_PARAMETER") liquidGlassEnabled: Boolean,
+): Dp = 0.dp

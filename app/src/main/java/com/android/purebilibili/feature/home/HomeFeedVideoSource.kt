@@ -1,6 +1,8 @@
 package com.android.purebilibili.feature.home
 
+import com.android.purebilibili.data.model.response.MobileFeedConfig
 import com.android.purebilibili.data.model.response.VideoItem
+import com.android.purebilibili.data.repository.HomeFeedRefreshTrigger
 import com.android.purebilibili.data.repository.HomeFeedSource
 import com.android.purebilibili.data.repository.HomeFeedSourceCursors
 import com.android.purebilibili.data.repository.HomeStartupFeedKey
@@ -12,7 +14,8 @@ internal data class HomeFeedVideoResponse(
     val notice: String? = null,
     val startupFeedKey: HomeStartupFeedKey? = null,
     val succeededSources: Set<HomeFeedSource> = emptySet(),
-    val nextSourceCursors: Map<HomeFeedSource, Int> = emptyMap(),
+    val nextSourceCursors: Map<HomeFeedSource, Long> = emptyMap(),
+    val serverConfig: MobileFeedConfig? = null,
 )
 
 /** 仅选择视频信息流接口，不持有页面状态、请求协程或账号缓存。 */
@@ -26,20 +29,31 @@ internal suspend fun loadHomeFeedVideos(
     refreshCount: Int = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
     isLoadMore: Boolean,
     isManualRefresh: Boolean,
+    refreshTrigger: HomeFeedRefreshTrigger = if (isManualRefresh) {
+        HomeFeedRefreshTrigger.PULL_DOWN
+    } else {
+        HomeFeedRefreshTrigger.INITIAL
+    },
 ): Result<HomeFeedVideoResponse> {
     if (category == HomeCategory.RECOMMEND) {
-        val isInitialLoad = !isLoadMore && !isManualRefresh
+        val isInitialLoad = !isLoadMore && !isManualRefresh &&
+            refreshTrigger == HomeFeedRefreshTrigger.INITIAL
         return VideoRepository.getHomeFeed(
             idx = recommendRequestIndex,
             refreshCount = com.android.purebilibili.core.store.normalizeHomeRefreshCount(refreshCount),
             columns = columns,
-            flush = resolveHomeFeedFlush(isLoadMore, isManualRefresh),
-            hdFeedIndex = pageToFetch - 1,
+            flush = resolveHomeFeedFlush(isLoadMore, isManualRefresh, refreshTrigger),
+            hdFeedIndex = (pageToFetch - 1).coerceAtLeast(0).toLong(),
             sourceCursors = if (isInitialLoad) HomeFeedSourceCursors() else recommendSourceCursors,
             allowPreload = isInitialLoad,
         ).map {
             HomeFeedVideoResponse(
-                it.videos, it.notice, it.startupFeedKey, it.succeededSources, it.nextSourceCursors
+                videos = it.videos,
+                notice = it.notice,
+                startupFeedKey = it.startupFeedKey,
+                succeededSources = it.succeededSources,
+                nextSourceCursors = it.nextSourceCursors,
+                serverConfig = it.serverConfig,
             )
         }
     }
@@ -95,11 +109,29 @@ internal fun shouldAdvanceRecommendFeedRequestIndex(
         validVideoCount > 0
 }
 
-/** 首页请求场景区分首次进入、下拉刷新与追加分页。 */
-internal fun resolveHomeFeedFlush(isLoadMore: Boolean, isManualRefresh: Boolean): Int = when {
+/** 对齐官方 PegasusFlush：区分首次冷启、下拉刷新、Tab 点击、分割条刷新、后台热回、切样式、切号与上滑分页。 */
+internal fun resolveHomeFeedFlush(
+    isLoadMore: Boolean,
+    isManualRefresh: Boolean,
+    refreshTrigger: HomeFeedRefreshTrigger = if (isManualRefresh) {
+        HomeFeedRefreshTrigger.PULL_DOWN
+    } else {
+        HomeFeedRefreshTrigger.INITIAL
+    },
+): Int = when {
     isLoadMore -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_PULL_UP
-    isManualRefresh -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_PULL_DOWN
-    else -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_DEFAULT
+    isManualRefresh -> when (refreshTrigger) {
+        HomeFeedRefreshTrigger.PULL_DOWN -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_PULL_DOWN
+        HomeFeedRefreshTrigger.TAB_CLICK -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_TAB_CLICK
+        HomeFeedRefreshTrigger.TOP_REFRESH_BUTTON -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_TOP_REFRESH_BUTTON
+        HomeFeedRefreshTrigger.AUTO_BACKGROUND -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_AUTO_BACKGROUND
+        HomeFeedRefreshTrigger.SWITCH_STYLE -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_SWITCH_STYLE
+        HomeFeedRefreshTrigger.LOGIN_CHANGE -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_LOGIN_CHANGE
+        HomeFeedRefreshTrigger.INITIAL -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_PULL_DOWN
+    }
+    refreshTrigger == HomeFeedRefreshTrigger.SWITCH_STYLE -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_SWITCH_STYLE
+    refreshTrigger == HomeFeedRefreshTrigger.LOGIN_CHANGE -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_LOGIN_CHANGE
+    else -> com.android.purebilibili.data.repository.HOME_FEED_FLUSH_NORMAL
 }
 
 internal fun resolveHomeFeedPageSize(columns: Int): Int {

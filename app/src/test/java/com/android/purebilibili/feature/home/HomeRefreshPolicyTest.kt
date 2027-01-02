@@ -506,6 +506,55 @@ class HomeRefreshPolicyTest {
         assertEquals(50, resolveHomeRefreshKeptOldItemCount(201))
         assertEquals(50, resolveHomeRefreshKeptOldItemCount(500))
         assertEquals(80, resolveHomeRefreshKeptOldItemCount(500, threshold = 200, keepCount = 80))
+        // 服务端下发 history_cache_size 时优先按官方上限裁剪。
+        assertEquals(100, resolveHomeRefreshKeptOldItemCount(150, serverHistoryCacheSize = 100))
+        assertEquals(40, resolveHomeRefreshKeptOldItemCount(40, serverHistoryCacheSize = 100))
+    }
+
+    @Test
+    fun resolveHomeLoadMorePreloadItemCount_respectsServerLeftLinesAndClamps() {
+        assertEquals(4, resolveHomeLoadMorePreloadItemCount(gridColumns = 2, serverTriggerLeftLines = 0))
+        assertEquals(6, resolveHomeLoadMorePreloadItemCount(gridColumns = 2, serverTriggerLeftLines = 3))
+        assertEquals(12, resolveHomeLoadMorePreloadItemCount(gridColumns = 2, serverTriggerLeftLines = 20))
+        assertEquals(4, resolveHomeLoadMorePreloadItemCount(gridColumns = 4, serverTriggerLeftLines = 1))
+    }
+
+    @Test
+    fun resolveHomeEarlyPullRefreshSignal_handlesThresholdDragBackAndNonRecommend() {
+        assertEquals(
+            HomeEarlyPullRefreshSignal.NONE,
+            resolveHomeEarlyPullRefreshSignal(armed = false, distanceFraction = 0.5f, isRefreshing = false, isRecommendCategory = true),
+        )
+        assertEquals(
+            HomeEarlyPullRefreshSignal.PRELOAD,
+            resolveHomeEarlyPullRefreshSignal(armed = false, distanceFraction = 0.8f, isRefreshing = false, isRecommendCategory = true),
+        )
+        assertEquals(
+            HomeEarlyPullRefreshSignal.NONE,
+            resolveHomeEarlyPullRefreshSignal(armed = true, distanceFraction = 0.6f, isRefreshing = false, isRecommendCategory = true),
+        )
+        assertEquals(
+            HomeEarlyPullRefreshSignal.CANCEL,
+            resolveHomeEarlyPullRefreshSignal(armed = true, distanceFraction = 0.1f, isRefreshing = false, isRecommendCategory = true),
+        )
+        assertEquals(
+            HomeEarlyPullRefreshSignal.NONE,
+            resolveHomeEarlyPullRefreshSignal(armed = false, distanceFraction = 1.0f, isRefreshing = false, isRecommendCategory = false),
+        )
+        assertEquals(
+            HomeEarlyPullRefreshSignal.CANCEL,
+            resolveHomeEarlyPullRefreshSignal(armed = true, distanceFraction = 0.5f, isRefreshing = false, isRecommendCategory = false),
+        )
+    }
+
+    @Test
+    fun resolveEffectiveHomeBackgroundAutoRefreshTimeoutMs_honorsDisableCustomAndServerDefault() {
+        assertEquals(null, resolveEffectiveHomeBackgroundAutoRefreshTimeoutMs(userMinutes = 0, serverAutoRefreshActiveSec = 300L))
+        val defaultMin = com.android.purebilibili.core.store.ContentDisplayPreferences.DEFAULT_HOME_BACKGROUND_AUTO_REFRESH_MINUTES
+        assertEquals(900_000L, resolveEffectiveHomeBackgroundAutoRefreshTimeoutMs(userMinutes = defaultMin, serverAutoRefreshActiveSec = 900L))
+        assertEquals(HOME_SERVER_AUTO_REFRESH_MIN_MS, resolveEffectiveHomeBackgroundAutoRefreshTimeoutMs(userMinutes = defaultMin, serverAutoRefreshActiveSec = 5L))
+        val customMin = if (defaultMin == 15) 60 else 15
+        assertEquals(customMin * 60_000L, resolveEffectiveHomeBackgroundAutoRefreshTimeoutMs(userMinutes = customMin, serverAutoRefreshActiveSec = 900L))
     }
 
     @Test

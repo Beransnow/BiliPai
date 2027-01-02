@@ -980,6 +980,26 @@ class TopTabStylePolicyTest {
         )
     }
 
+    @Test
+    fun `md3 non glass top tab row height adapts to label mode and stays aligned with glass dock`() {
+        val md3Policy = resolveAppTopChromePolicy(AppUiStyle.MATERIAL3)
+        val miuixPolicy = resolveAppTopChromePolicy(AppUiStyle.MIUIX)
+
+        // MD3 non-glass uses compact height for text-only / icon-only and taller height for icon+text.
+        assertEquals(32.dp, resolveHomeTopTabRowHeight(isTabFloating = false, chromePolicy = md3Policy, labelMode = 2, liquidGlassEnabled = false, uiStyle = AppUiStyle.MATERIAL3))
+        assertEquals(36.dp, resolveHomeTopTabRowHeight(isTabFloating = true, chromePolicy = md3Policy, labelMode = 2, liquidGlassEnabled = false, uiStyle = AppUiStyle.MATERIAL3))
+        assertEquals(32.dp, resolveHomeTopTabRowHeight(isTabFloating = false, chromePolicy = md3Policy, labelMode = 1, liquidGlassEnabled = false, uiStyle = AppUiStyle.MATERIAL3))
+        assertEquals(36.dp, resolveHomeTopTabRowHeight(isTabFloating = true, chromePolicy = md3Policy, labelMode = 1, liquidGlassEnabled = false, uiStyle = AppUiStyle.MATERIAL3))
+        assertEquals(48.dp, resolveHomeTopTabRowHeight(isTabFloating = false, chromePolicy = md3Policy, labelMode = 0, liquidGlassEnabled = false, uiStyle = AppUiStyle.MATERIAL3))
+        assertEquals(52.dp, resolveHomeTopTabRowHeight(isTabFloating = true, chromePolicy = md3Policy, labelMode = 0, liquidGlassEnabled = false, uiStyle = AppUiStyle.MATERIAL3))
+
+        // Liquid glass and MIUIX keep consistent dock shell height between HomeHeader and HomeScreen.
+        assertEquals(48.dp, resolveHomeTopTabRowHeight(isTabFloating = false, chromePolicy = md3Policy, labelMode = 2, liquidGlassEnabled = true, uiStyle = AppUiStyle.MATERIAL3))
+        assertEquals(52.dp, resolveHomeTopTabRowHeight(isTabFloating = true, chromePolicy = md3Policy, labelMode = 2, liquidGlassEnabled = true, uiStyle = AppUiStyle.MATERIAL3))
+        assertEquals(48.dp, resolveHomeTopTabRowHeight(isTabFloating = false, chromePolicy = miuixPolicy, labelMode = 2, liquidGlassEnabled = false, uiStyle = AppUiStyle.MIUIX))
+        assertEquals(52.dp, resolveHomeTopTabRowHeight(isTabFloating = true, chromePolicy = miuixPolicy, labelMode = 2, liquidGlassEnabled = false, uiStyle = AppUiStyle.MIUIX))
+    }
+
     private fun topStyle(
         uiPreset: UiPreset,
         androidNativeVariant: AndroidNativeVariant,

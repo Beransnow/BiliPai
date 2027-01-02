@@ -5808,11 +5808,21 @@ private fun BiliPaiBottomBarSearchCapsule(
         label = "bottomBarSearchIconScale"
     )
 
+    val searchElasticState = com.android.purebilibili.core.ui.components.rememberAppElasticPressState()
+    val searchGlassMotion = shouldRenderBottomBarLiquidGlassEffects(
+        glassEnabled = glassEnabled,
+        forceLowBlurBudget = forceLowBlurBudget,
+    ) && miuixBackdrop != null
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .onGloballyPositioned { onBoundsChanged(it.boundsInWindow()) }
-            .appElasticPress(enabled = !expanded)
+            .appElasticPress(
+                enabled = !expanded,
+                state = searchElasticState,
+                transformInBackdrop = searchGlassMotion,
+            )
             .biliPaiMiuixFloatingDockSurface(
                 shape = shape,
                 backdrop = miuixBackdrop,
@@ -5828,6 +5838,7 @@ private fun BiliPaiBottomBarSearchCapsule(
                 isScrolling = isScrolling,
                 materialScrollProgress = materialScrollProgress,
                 materialMotionProgress = materialMotionProgress,
+                interactionState = searchElasticState.takeIf { searchGlassMotion && !expanded },
                 materialPressProgress = materialPressProgress,
                 liquidGlassTuning = liquidGlassTuning
             )

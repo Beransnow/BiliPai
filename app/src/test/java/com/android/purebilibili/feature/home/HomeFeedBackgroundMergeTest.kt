@@ -87,6 +87,34 @@ class HomeFeedBackgroundMergeTest {
     }
 
     @Test
+    fun serverFeedTopCleanClearsOldContentEvenDuringIncrementalRefresh() = runTest {
+        val result = prepareHomeFeedMerge(
+            currentVideos = videos("OLD1", "OLD2"),
+            responseVideos = videos("NEW1", "NEW2", "NEW3"),
+            isLoadMore = false,
+            isIncrementalRefresh = true,
+            serverFeedTopClean = true,
+            keySelector = { it.bvid },
+        )
+        assertEquals(listOf("NEW1", "NEW2", "NEW3"), result.videos.map { it.bvid })
+        assertEquals(3, result.addedCount)
+    }
+
+    @Test
+    fun serverHistoryCacheSizeCapsRetainedOldItems() = runTest {
+        val result = prepareHomeFeedMerge(
+            currentVideos = videos("O1", "O2", "O3", "O4"),
+            responseVideos = videos("N1", "N2"),
+            isLoadMore = false,
+            isIncrementalRefresh = true,
+            serverHistoryCacheSize = 2,
+            keySelector = { it.bvid },
+        )
+        assertEquals(listOf("N1", "N2", "O1", "O2"), result.videos.map { it.bvid })
+        assertEquals(2, result.addedCount)
+    }
+
+    @Test
     fun replacementRefreshKeepsExistingSelectionRules() = runTest {
         val result = prepareHomeFeedMerge(
             videos("A"), videos("A", "B", "B"),

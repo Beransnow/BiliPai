@@ -211,5 +211,7 @@ data class HomeUiState(
     val todayWatchCollapsed: Boolean = false,
     val todayWatchCardConfig: TodayWatchCardUiConfig = TodayWatchCardUiConfig(),
     //  [新增] 刷新撤销状态
-    val undoAvailable: Boolean = false
+    val undoAvailable: Boolean = false,
+    //  [新增] 服务端下发的推荐流翻页预加载剩余行数（trigger_loadmore_left_line_num，0 表示使用本地默认值）
+    val recommendLoadMoreLeftLines: Int = 0
 )

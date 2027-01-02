@@ -177,6 +177,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val todayWatchCollapsed = homeStateFlow { it.todayWatchCollapsed }
     val todayWatchCardConfig = homeStateFlow { it.todayWatchCardConfig }
     val undoAvailable = homeStateFlow { it.undoAvailable }
+    val recommendLoadMoreLeftLines = homeStateFlow { it.recommendLoadMoreLeftLines }
 
     private val categoryStateFlows = HomeCategory.entries.associateWith { category ->
         homeStateFlow { it.homeCategoryContent(category) }
@@ -202,6 +203,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     private var recommendSourceCursors = HomeFeedSourceCursors()
     private var committedRecommendSourceCursors = HomeFeedSourceCursors()
     private var committedRecommendFeedKey: HomeStartupFeedKey? = null
+    private var serverRecommendConfig: com.android.purebilibili.data.model.response.MobileFeedConfig? = null
+    private var lastRecommendRefreshClearedOldContent = false
     private var committedFollowPagination: com.android.purebilibili.data.repository.DynamicPaginationState? = null
     private val feedRequests = HomeFeedRequestCoordinator()
     private var startupVideoPrewarmUsed = false
@@ -279,8 +282,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     homeRouteActive = isHomeForegroundRefreshRoute?.invoke() == true,
                     enteredBackgroundAtElapsedMs = enteredBackgroundAtElapsedMs,
                     nowElapsedMs = nowElapsedMs,
-                    timeoutMs = com.android.purebilibili.core.store.resolveHomeBackgroundAutoRefreshTimeoutMs(
-                        backgroundAutoRefreshMinutes
+                    timeoutMs = resolveEffectiveHomeBackgroundAutoRefreshTimeoutMs(
+                        userMinutes = backgroundAutoRefreshMinutes,
+                        serverAutoRefreshActiveSec = serverRecommendConfig?.autoRefreshTimeByActiveSec ?: 0L,
                     ),
                 )
                 enteredBackgroundAtElapsedMs = null
@@ -356,6 +360,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         recommendSourceCursors = HomeFeedSourceCursors()
         committedRecommendSourceCursors = HomeFeedSourceCursors()
         committedRecommendFeedKey = null
+        serverRecommendConfig = null
+        VideoRepository.resetHomeFeedSessionSignals()
         committedFollowPagination = null
         _pendingMemoryRecovery.value = null
         todayWatchHistory.clear()
@@ -386,7 +392,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         refreshUserInfoInBackground()
-        loadData()
+        loadData(com.android.purebilibili.data.repository.HomeFeedRefreshTrigger.LOGIN_CHANGE)
     }
 
     init {
@@ -1695,15 +1701,24 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         startCategoryLoad(category, _uiState.value.popularSubCategory)
     }
 
-    private fun loadData() {
+    private fun loadData(
+        refreshTrigger: com.android.purebilibili.data.repository.HomeFeedRefreshTrigger =
+            com.android.purebilibili.data.repository.HomeFeedRefreshTrigger.INITIAL,
+    ) {
         val current = _uiState.value
-        startCategoryLoad(current.currentCategory, current.popularSubCategory, force = true)
+        startCategoryLoad(
+            current.currentCategory,
+            current.popularSubCategory,
+            force = true,
+            refreshTrigger = refreshTrigger,
+        )
     }
 
     private suspend fun reloadRecommendationCoverSource() {
         val category = HomeCategory.RECOMMEND
         val subCategory = _uiState.value.popularSubCategory
         feedRequests.cancelAndJoin(homeFeedRequestTarget(category, subCategory))
+        VideoRepository.cancelPreloadedPullDownHomeFeed()
         _pendingMemoryRecovery.update { snapshot -> snapshot?.takeUnless { it.category == category.name } }
         _undoSnapshot = null
         cancelUndoDismiss()
@@ -1712,6 +1727,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         recommendSourceCursors = HomeFeedSourceCursors()
         committedRecommendSourceCursors = HomeFeedSourceCursors()
         committedRecommendFeedKey = null
+        serverRecommendConfig = null
         _uiState.update { state ->
             state.updateHomeCategoryContent(category) { CategoryContent() }.copy(
                 undoAvailable = false,
@@ -1719,9 +1735,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 recommendOldContentAnchorBvid = null,
                 recommendOldContentStartIndex = null,
                 recommendOldContentRevealKey = 0L,
+                recommendLoadMoreLeftLines = 0,
             )
         }
-        if (_uiState.value.currentCategory == category) startCategoryLoad(category, subCategory)
+        if (_uiState.value.currentCategory == category) {
+            startCategoryLoad(
+                category,
+                subCategory,
+                refreshTrigger = com.android.purebilibili.data.repository.HomeFeedRefreshTrigger.SWITCH_STYLE,
+            )
+        }
     }
 
     private fun startCategoryLoad(
@@ -1729,6 +1752,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         popularSubCategory: PopularSubCategory,
         force: Boolean = false,
         preserveLoadedPages: Boolean = false,
+        refreshTrigger: com.android.purebilibili.data.repository.HomeFeedRefreshTrigger =
+            com.android.purebilibili.data.repository.HomeFeedRefreshTrigger.INITIAL,
     ) {
         if (!homeFeedActivated) return
         // 直播列表由独立页面持有；首页只同步导航，不重复请求、缓存直播数据。
@@ -1752,6 +1777,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     category = category,
                     popularSubCategory = popularSubCategory,
                     preserveLoadedPages = preserveLoadedPages,
+                    refreshTrigger = refreshTrigger,
                 )
             } else if (category == HomeCategory.RECOMMEND) {
                 val runtime = syncTodayWatchPluginState(clearWhenDisabled = true)
@@ -1829,10 +1855,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
         _foregroundAutoRefreshDeadlineElapsedMs.value = null
         if (category == HomeCategory.RECOMMEND || category == HomeCategory.FOLLOW) {
+            if (category == HomeCategory.RECOMMEND) {
+                VideoRepository.markHomeFeedHotResume()
+            }
             refresh(
                 category = category,
                 popularSubCategory = popularSubCategory,
                 isAutomatic = true,
+                refreshTrigger = com.android.purebilibili.data.repository.HomeFeedRefreshTrigger.AUTO_BACKGROUND,
             )
         } else {
             startCategoryLoad(
@@ -1844,10 +1874,38 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** 下拉手势越过阈值但尚未松手时提前触发推荐流 PULL_DOWN 请求（对齐官方 EarlyRefresh）。 */
+    fun preloadPullDownRefresh(category: HomeCategory = _uiState.value.currentCategory) {
+        if (!homeFeedActivated || category != HomeCategory.RECOMMEND) return
+        val recommendState = _uiState.value.categoryStates[HomeCategory.RECOMMEND] ?: return
+        if (_isRefreshing.value || recommendState.isLoading) return
+        val nextIdx = resolveRecommendFeedRequestIndex(
+            isLoadMore = false,
+            isManualRefresh = true,
+            currentRefreshIndex = refreshIdx,
+        )
+        VideoRepository.preloadPullDownHomeFeed(
+            idx = nextIdx,
+            refreshCount = com.android.purebilibili.core.store.normalizeHomeRefreshCount(homeRefreshCount),
+            columns = feedGridColumns,
+            hdFeedIndex = 0L,
+            sourceCursors = recommendSourceCursors,
+        )
+    }
+
+    fun cancelPreloadedPullDownRefresh() {
+        VideoRepository.cancelPreloadedPullDownHomeFeed()
+    }
+
     fun refresh(
         category: HomeCategory = _uiState.value.currentCategory,
         popularSubCategory: PopularSubCategory = _uiState.value.popularSubCategory,
         isAutomatic: Boolean = false,
+        refreshTrigger: com.android.purebilibili.data.repository.HomeFeedRefreshTrigger = if (isAutomatic) {
+            com.android.purebilibili.data.repository.HomeFeedRefreshTrigger.AUTO_BACKGROUND
+        } else {
+            com.android.purebilibili.data.repository.HomeFeedRefreshTrigger.PULL_DOWN
+        },
         onNewCards: ((Set<String>) -> Unit)? = null,
     ) {
         if (!homeFeedActivated || shouldEmbedLivePageInHomeTopTab(category)) return
@@ -1879,6 +1937,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     isManualRefresh = true,
                     category = refreshingCategory,
                     popularSubCategory = popularSubCategory,
+                    refreshTrigger = refreshTrigger,
                 )
                 val refreshedState = if (refreshingCategory == HomeCategory.POPULAR) {
                     _uiState.value.popularCategoryStates[popularSubCategory]
@@ -1910,14 +1969,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     snapshot = _undoSnapshot
                 )
                 val stateRefreshKey = System.currentTimeMillis()
+                val serverClearedOldContent = refreshingCategory == HomeCategory.RECOMMEND &&
+                    lastRecommendRefreshClearedOldContent
                 _uiState.update { current ->
                     val newBoundary = if (refreshingCategory == HomeCategory.RECOMMEND) {
-                        if ((newItemsCount ?: 0) > 0) newItemsCount else null
+                        if (!serverClearedOldContent && (newItemsCount ?: 0) > 0) newItemsCount else null
                     } else {
                         current.recommendOldContentStartIndex
                     }
                     val newAnchor = if (refreshingCategory == HomeCategory.RECOMMEND) {
-                        if ((newItemsCount ?: 0) > 0) previousRecommendTopBvid else null
+                        if (!serverClearedOldContent && (newItemsCount ?: 0) > 0) previousRecommendTopBvid else null
                     } else {
                         current.recommendOldContentAnchorBvid
                     }
@@ -2224,6 +2285,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         category: HomeCategory = _uiState.value.currentCategory,
         popularSubCategory: PopularSubCategory = _uiState.value.popularSubCategory,
         preserveLoadedPages: Boolean = false,
+        refreshTrigger: com.android.purebilibili.data.repository.HomeFeedRefreshTrigger = if (isManualRefresh) {
+            com.android.purebilibili.data.repository.HomeFeedRefreshTrigger.PULL_DOWN
+        } else {
+            com.android.purebilibili.data.repository.HomeFeedRefreshTrigger.INITIAL
+        },
     ): Int? {
         val identity = accountRequests.identity
         ensureAccountCurrent(identity)
@@ -2289,7 +2355,18 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             refreshCount = homeRefreshCount,
             isLoadMore = isLoadMore,
             isManualRefresh = isManualRefresh,
+            refreshTrigger = refreshTrigger,
         )
+        val responseServerConfig = if (currentCategory == HomeCategory.RECOMMEND) {
+            response.getOrNull()?.serverConfig
+        } else null
+        if (responseServerConfig != null) {
+            serverRecommendConfig = responseServerConfig
+            val leftLines = responseServerConfig.triggerLoadMoreLeftLineNum.coerceAtLeast(0)
+            if (_uiState.value.recommendLoadMoreLeftLines != leftLines) {
+                _uiState.update { it.copy(recommendLoadMoreLeftLines = leftLines) }
+            }
+        }
         val homeFeedNotice = response.getOrNull()?.notice
         val videoResult = response.map { it.videos }
         ensureAccountCurrent(identity)
@@ -2441,7 +2518,21 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             
+            val effectiveServerConfig = if (currentCategory == HomeCategory.RECOMMEND) {
+                responseServerConfig ?: serverRecommendConfig
+            } else null
+            // feed_top_clean 仅作用于当次响应，不跨后续响应粘滞（对齐官方 PegasusFeedsReducer）。
+            val serverFeedTopClean = !isLoadMore &&
+                currentCategory == HomeCategory.RECOMMEND &&
+                responseServerConfig?.feedTopClean == 1
+            if (!isLoadMore && currentCategory == HomeCategory.RECOMMEND) {
+                lastRecommendRefreshClearedOldContent = serverFeedTopClean
+            }
+            val serverHistoryCacheSize = if (currentCategory == HomeCategory.RECOMMEND) {
+                effectiveServerConfig?.historyCacheSize ?: 0
+            } else 0
             val useIncrementalRecommendRefresh = !isLoadMore &&
+                !serverFeedTopClean &&
                 currentCategory == HomeCategory.RECOMMEND &&
                 keepRecommendOldContent && currentCategoryState.videos.isNotEmpty()
             val startupKey = response.getOrNull()?.startupFeedKey
@@ -2468,6 +2559,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         isIncrementalRefresh = useIncrementalRecommendRefresh,
                         preserveLoadedPages = mergeWithLoadedPages,
                         reuseRecommendationAvatars = reuseRecommendationAvatars,
+                        serverFeedTopClean = serverFeedTopClean,
+                        serverHistoryCacheSize = serverHistoryCacheSize,
                         keySelector = HomeFeedMergePolicy::keyOf,
                         requestVideos = currentCategoryState.videos,
                         filterRetainedVideos = { retained ->

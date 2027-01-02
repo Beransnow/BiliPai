@@ -521,11 +521,22 @@ internal fun resolveHomeHeaderScrollLayout(
 internal fun resolveHomeTopTabRowHeight(
     isTabFloating: Boolean,
     chromePolicy: AppTopChromePolicy,
-    labelMode: Int = com.android.purebilibili.core.store.SettingsManager.TopTabLabelMode.TEXT_ONLY
+    labelMode: Int = com.android.purebilibili.core.store.SettingsManager.TopTabLabelMode.TEXT_ONLY,
+    liquidGlassEnabled: Boolean = false,
+    uiStyle: AppUiStyle = AppUiStyle.MATERIAL3,
 ): Dp {
-    if (isTabFloating) return FloatingBottomBarDefaultShellHeight
+    if (uiStyle == AppUiStyle.MATERIAL3 &&
+        chromePolicy.tabPresentation == AppTopTabPresentation.MATERIAL_UNDERLINE &&
+        !liquidGlassEnabled
+    ) {
+        return resolveMd3TopTabVisualSpec(
+            isFloatingStyle = isTabFloating,
+            presentation = chromePolicy.tabPresentation,
+            labelMode = labelMode,
+        ).rowHeight
+    }
     val style = resolveHomeTopPresetStyle(chromePolicy, labelMode)
-    return style.tabRowHeightDocked
+    return if (isTabFloating) style.tabRowHeightFloating else style.tabRowHeightDocked
 }
 
 internal fun resolveHomeTopSearchRowHorizontalPadding(
@@ -2090,7 +2101,9 @@ internal fun HomeHeader(
         resolveHomeTopTabRowHeight(
             isTabFloating = isTabFloating,
             chromePolicy = topChromePolicy,
-            labelMode = topTabLabelMode
+            labelMode = topTabLabelMode,
+            liquidGlassEnabled = topChromeLiquidGlassEnabled,
+            uiStyle = LocalAppUiStyle.current,
         )
     }
     val searchCollapseDistanceDp = com.android.purebilibili.feature.home.resolveHomeTopSearchScrollDistance(

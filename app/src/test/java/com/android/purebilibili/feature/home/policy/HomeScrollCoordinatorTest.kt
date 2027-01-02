@@ -18,6 +18,50 @@ class HomeScrollCoordinatorTest {
     }
 
     @Test
+    fun refreshGuard_protectsHeaderDuringActivePullAndAtTopRefreshOnly() {
+        assertEquals(
+            true,
+            shouldGuardHomeHeaderDuringRefresh(
+                refreshInteractionActive = true,
+                refreshPullActive = true,
+                listAtTop = true,
+            ),
+        )
+        assertEquals(
+            true,
+            shouldGuardHomeHeaderDuringRefresh(
+                refreshInteractionActive = true,
+                refreshPullActive = true,
+                listAtTop = false,
+            ),
+        )
+        assertEquals(
+            true,
+            shouldGuardHomeHeaderDuringRefresh(
+                refreshInteractionActive = true,
+                refreshPullActive = false,
+                listAtTop = true,
+            ),
+        )
+        assertEquals(
+            false,
+            shouldGuardHomeHeaderDuringRefresh(
+                refreshInteractionActive = true,
+                refreshPullActive = false,
+                listAtTop = false,
+            ),
+        )
+        assertEquals(
+            false,
+            shouldGuardHomeHeaderDuringRefresh(
+                refreshInteractionActive = false,
+                refreshPullActive = false,
+                listAtTop = true,
+            ),
+        )
+    }
+
+    @Test
     fun firstItemStillVisible_reverseScrollMustWaitUntilListActuallyReachesTop() {
         for (listAtTop in listOf(false, true)) {
             val result = reduceHomePreScroll(

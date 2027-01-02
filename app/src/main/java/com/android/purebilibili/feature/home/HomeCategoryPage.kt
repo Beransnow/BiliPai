@@ -257,6 +257,7 @@ internal fun HomeCategoryPageContent(
     visibleDuringNavigation: Boolean = false,
     gridState: HomeFeedGridState,
     gridColumns: Int,
+    loadMoreLeftLines: Int = 0,
     cardLayout: HomeFeedCardLayout,
     cardWidthDp: Float,
     contentPadding: PaddingValues,
@@ -395,7 +396,7 @@ internal fun HomeCategoryPageContent(
     val latestCategoryState by rememberUpdatedState(categoryState)
     val latestIsActive by rememberUpdatedState(isActive)
     val latestOnLoadMore by rememberUpdatedState(onLoadMore)
-    val shouldLoadMore by remember(gridState, gridColumns) {
+    val shouldLoadMore by remember(gridState, gridColumns, loadMoreLeftLines) {
         derivedStateOf {
             val current = latestCategoryState
             if (!latestIsActive || current.loadMoreError != null || current.isLoading || !current.hasMore) {
@@ -413,7 +414,10 @@ internal fun HomeCategoryPageContent(
                 hasVisibleContent = current.videos.isNotEmpty() ||
                     current.liveRooms.isNotEmpty() ||
                     current.followedLiveRooms.isNotEmpty(),
-                preloadItemCount = gridColumns * 2,
+                preloadItemCount = resolveHomeLoadMorePreloadItemCount(
+                    gridColumns = gridColumns,
+                    serverTriggerLeftLines = loadMoreLeftLines,
+                ),
             )
         }
     }

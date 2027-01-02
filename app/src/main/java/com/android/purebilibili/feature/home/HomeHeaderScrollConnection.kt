@@ -20,6 +20,7 @@ import com.android.purebilibili.feature.home.policy.canRevealHomeHeaderForList
 import com.android.purebilibili.feature.home.policy.reduceHomePreScroll
 import com.android.purebilibili.feature.home.policy.resolveHomeHeaderRevealConsumedY
 import com.android.purebilibili.feature.home.policy.resolveHomeHeaderListIndex
+import com.android.purebilibili.feature.home.policy.shouldGuardHomeHeaderDuringRefresh
 import com.android.purebilibili.feature.home.policy.shouldHandleHomeVerticalPreScroll
 
 @Immutable
@@ -52,8 +53,10 @@ internal fun rememberHomeHeaderScrollConnection(
     onTabsCollapsedChanged: (Boolean) -> Unit,
     onBottomBarVisibleChanged: (Boolean) -> Unit,
     refreshInteractionActiveProvider: () -> Boolean = { false },
+    refreshPullActiveProvider: () -> Boolean = { false },
 ): NestedScrollConnection {
     val currentRefreshInteractionActive = rememberUpdatedState(refreshInteractionActiveProvider)
+    val currentRefreshPullActive = rememberUpdatedState(refreshPullActiveProvider)
     val currentActiveGridState = rememberUpdatedState(activeGridStateProvider)
     val currentOnHeaderOffsetChanged = rememberUpdatedState(onHeaderOffsetChanged)
     val currentOnTabsCollapsedChanged = rememberUpdatedState(onTabsCollapsedChanged)
@@ -92,9 +95,16 @@ internal fun rememberHomeHeaderScrollConnection(
                     onSubscriptionTab -> !subscriptionListState.canScrollBackward
                     else -> activeGridState?.canScrollBackward == false
                 }
-                // 刷新保护只在当前列表顶部生效，避免请求中或切页残留状态强制展开。
-                if (currentRefreshInteractionActive.value() && listAtTop) {
-                    currentOnHeaderOffsetChanged.value(0f, false)
+                // 刷新保护：拉出/回弹中直接保护顶栏；仅请求中只在当前列表顶部生效，避免请求中或切页残留状态强制展开。
+                if (shouldGuardHomeHeaderDuringRefresh(
+                        refreshInteractionActive = currentRefreshInteractionActive.value(),
+                        refreshPullActive = currentRefreshPullActive.value(),
+                        listAtTop = listAtTop,
+                    )
+                ) {
+                    if (headerOffsetProvider() != 0f) {
+                        currentOnHeaderOffsetChanged.value(0f, false)
+                    }
                     currentOnTabsCollapsedChanged.value(false)
                     return Offset.Zero
                 }

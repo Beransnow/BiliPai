@@ -1,16 +1,23 @@
 package com.android.purebilibili.data.repository
 
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import com.android.purebilibili.R
 import com.android.purebilibili.core.network.AppSignUtils
+import com.android.purebilibili.core.network.NetworkModule
 import com.android.purebilibili.core.network.policy.HD_SIGNED_HOME_FEED_MOBI_APP
+import com.android.purebilibili.core.network.policy.PHONE_SIGNED_HOME_FEED_MOBI_APP
 import com.android.purebilibili.core.store.HomeFeedCardStyle
 import com.android.purebilibili.core.store.SettingsManager
 import com.android.purebilibili.core.store.TokenManager
+import com.android.purebilibili.core.util.localizedString
+import com.android.purebilibili.data.model.response.MobileFeedConfig
+import com.android.purebilibili.data.model.response.MobileFeedItem
 import com.android.purebilibili.data.model.response.VideoItem
 import com.android.purebilibili.feature.home.HomeFeedMergePolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.Serializable
-import com.android.purebilibili.R
-import com.android.purebilibili.core.util.localizedString
 
 internal enum class HomeFeedSource(private val defaultLabel: String) {
     WEB("网页端"),
@@ -32,7 +39,7 @@ internal fun SettingsManager.FeedSource.toHomeFeedSource(): HomeFeedSource = whe
 }
 
 internal fun List<SettingsManager.FeedSource>.toHomeFeedSources(): List<HomeFeedSource> =
-    map { it.toHomeFeedSource() }.distinct().ifEmpty { listOf(HomeFeedSource.WEB) }
+    map { it.toHomeFeedSource() }.distinct().ifEmpty { listOf(HomeFeedSource.MOBILE) }
 
 internal const val HOME_DESKTOP_FEED_DEFAULT_PAGE_SIZE = 30
 
@@ -48,33 +55,74 @@ internal fun resolveFeedWindowSizeType(columns: Int): Int = when {
     else -> 3
 }
 
+/** 对齐官方 OpenEvent：冷启动首次发 "cold"，后台超时热回发 "hot"，常规请求发 ""。 */
+internal enum class HomeFeedOpenEvent(val wireValue: String) {
+    NORMAL(""),
+    HOT("hot"),
+    COLD("cold"),
+}
+
+/** 对齐官方 PegasusFlush 刷新触发语义。 */
+enum class HomeFeedRefreshTrigger {
+    INITIAL,
+    PULL_DOWN,
+    TAB_CLICK,
+    TOP_REFRESH_BUTTON,
+    AUTO_BACKGROUND,
+    SWITCH_STYLE,
+    LOGIN_CHANGE,
+}
+
+/** 首次进入 / 冷启动（官方 PegasusFlush.NORMAL）。 */
+internal const val HOME_FEED_FLUSH_NORMAL = 0
+/** 后台超时切回自动刷新（官方 PegasusFlush.AUTO_BACK_FROM_BACKGROUND）。 */
+internal const val HOME_FEED_FLUSH_AUTO_BACKGROUND = 1
+/** 切换单双列 / 封面样式（官方 PegasusFlush.SWITCH_STYLE）。 */
+internal const val HOME_FEED_FLUSH_SWITCH_STYLE = 2
+/** 点击底栏 / 顶栏 Tab 刷新（官方 PegasusFlush.TAB_CLICK）。 */
+internal const val HOME_FEED_FLUSH_TAB_CLICK = 5
+/** 下拉刷新（官方 PegasusFlush.PULL_DOWN）。 */
+internal const val HOME_FEED_FLUSH_PULL_DOWN = 6
+/** 点击「上次看到这里，点击刷新」分割条（官方 PegasusFlush.TOP_REFRESH_BUTTON_CLICK）。 */
+internal const val HOME_FEED_FLUSH_TOP_REFRESH_BUTTON = 7
+/** 上滑加载更多（官方 PegasusFlush.PULL_UP）。 */
+internal const val HOME_FEED_FLUSH_PULL_UP = 8
+/** 账号登录 / 切换刷新（官方 PegasusFlush.LOGIN_CHANGE）。 */
+internal const val HOME_FEED_FLUSH_LOGIN_CHANGE = 21
+
+/** 默认冷启动 / 首次进入场景。 */
+internal const val HOME_FEED_FLUSH_DEFAULT = HOME_FEED_FLUSH_NORMAL
+
 internal data class HomeFeedSourceCursors(
-    val cursors: Map<HomeFeedSource, Int> = emptyMap(),
+    val cursors: Map<HomeFeedSource, Long> = emptyMap(),
 ) {
-    fun indexFor(source: HomeFeedSource): Int = (cursors[source] ?: 0).coerceAtLeast(0)
+    fun indexFor(source: HomeFeedSource): Long = (cursors[source] ?: 0L).coerceAtLeast(0L)
+
+    fun pageIndexFor(source: HomeFeedSource): Int =
+        indexFor(source).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
 
     fun advance(
         succeededSources: Set<HomeFeedSource>,
-        nextCursors: Map<HomeFeedSource, Int> = emptyMap(),
+        nextCursors: Map<HomeFeedSource, Long> = emptyMap(),
     ): HomeFeedSourceCursors {
         if (succeededSources.isEmpty()) return this
         val updated = cursors.toMutableMap()
         succeededSources.forEach { source ->
-            // 手机端用 idx 游标，其它来源仍按页码递增。
-            updated[source] = nextCursors[source]?.takeIf { it > 0 } ?: (indexFor(source) + 1)
+            // 手机端使用官方 Long idx 顶部游标，其它来源按页码递增。
+            updated[source] = nextCursors[source]?.takeIf { it > 0L } ?: (indexFor(source) + 1L)
         }
         return HomeFeedSourceCursors(updated)
     }
 
-    fun toStorageMap(): Map<String, Int> = cursors.mapKeys { it.key.name }
+    fun toStorageMap(): Map<String, Long> = cursors.mapKeys { it.key.name }
 
     companion object {
-        fun fromStorageMap(raw: Map<String, Int>): HomeFeedSourceCursors {
+        fun fromStorageMap(raw: Map<String, Long>): HomeFeedSourceCursors {
             if (raw.isEmpty()) return HomeFeedSourceCursors()
             val mapped = buildMap {
                 raw.forEach { (key, value) ->
                     HomeFeedSource.entries.firstOrNull { it.name == key }?.let { source ->
-                        put(source, value.coerceAtLeast(0))
+                        put(source, value.coerceAtLeast(0L))
                     }
                 }
             }
@@ -82,6 +130,92 @@ internal data class HomeFeedSourceCursors(
         }
     }
 }
+
+internal data class HomeFeedSessionSignals(
+    val loginEvent: Int = 0,
+    val openEvent: String = HomeFeedOpenEvent.NORMAL.wireValue,
+    val bannerHash: String = "",
+)
+
+/**
+ * 按账号会话隔离的官方推荐流一次性状态机（对齐官方 ha22）：
+ * - 冷启动或切号后的首次请求发 open_event="cold" + login_event=1(未登录)/2(已登录)，消费后归零；
+ * - 后台超时切回发 open_event="hot"，消费一次后归零；
+ * - 记录当前账号响应里的 banner_hash，供后续请求去重；切号自动清空。
+ */
+internal class HomeFeedSessionTracker {
+    private val lock = Any()
+    private var activeAccountKey: String? = null
+    private var initialConsumed: Boolean = false
+    private var pendingOpenEvent: HomeFeedOpenEvent = HomeFeedOpenEvent.COLD
+    private var bannerHash: String = ""
+
+    fun consumeForRequest(
+        accountKey: String,
+        loggedIn: Boolean,
+        flush: Int,
+    ): HomeFeedSessionSignals = synchronized(lock) {
+        if (activeAccountKey != accountKey) {
+            activeAccountKey = accountKey
+            initialConsumed = false
+            pendingOpenEvent = HomeFeedOpenEvent.COLD
+            bannerHash = ""
+        }
+        val isInitialOrLoginChange = !initialConsumed || flush == HOME_FEED_FLUSH_LOGIN_CHANGE
+        val loginEvent = if (isInitialOrLoginChange) {
+            if (loggedIn) 2 else 1
+        } else {
+            0
+        }
+        val openEvent = when {
+            !initialConsumed -> HomeFeedOpenEvent.COLD.wireValue
+            pendingOpenEvent != HomeFeedOpenEvent.NORMAL -> pendingOpenEvent.wireValue
+            flush == HOME_FEED_FLUSH_AUTO_BACKGROUND -> HomeFeedOpenEvent.HOT.wireValue
+            else -> HomeFeedOpenEvent.NORMAL.wireValue
+        }
+        val currentBannerHash = bannerHash
+        initialConsumed = true
+        pendingOpenEvent = HomeFeedOpenEvent.NORMAL
+        HomeFeedSessionSignals(
+            loginEvent = loginEvent,
+            openEvent = openEvent,
+            bannerHash = currentBannerHash,
+        )
+    }
+
+    /** 下拉手势提前预刷时仅读取当前 banner_hash，不提前消耗一次性的 cold/hot 或 login_event 标记。 */
+    fun peekForPreload(accountKey: String): HomeFeedSessionSignals = synchronized(lock) {
+        val currentBannerHash = if (activeAccountKey == accountKey) bannerHash else ""
+        HomeFeedSessionSignals(
+            loginEvent = 0,
+            openEvent = HomeFeedOpenEvent.NORMAL.wireValue,
+            bannerHash = currentBannerHash,
+        )
+    }
+
+    fun markHotResume(accountKey: String) = synchronized(lock) {
+        if (activeAccountKey == accountKey && initialConsumed) {
+            pendingOpenEvent = HomeFeedOpenEvent.HOT
+        }
+    }
+
+    fun updateBannerHash(accountKey: String, hash: String?) = synchronized(lock) {
+        val normalized = hash?.trim().orEmpty()
+        if (activeAccountKey == accountKey && normalized.isNotEmpty()) {
+            bannerHash = normalized
+        }
+    }
+
+    fun reset() = synchronized(lock) {
+        activeAccountKey = null
+        initialConsumed = false
+        pendingOpenEvent = HomeFeedOpenEvent.COLD
+        bannerHash = ""
+    }
+}
+
+internal fun extractMobileFeedBannerHash(items: List<MobileFeedItem>?): String? =
+    items?.firstOrNull { it.hash.isNotBlank() }?.hash?.trim()?.takeIf { it.isNotEmpty() }
 
 @Serializable
 internal data class HomeStartupFeedKey(
@@ -99,8 +233,18 @@ internal data class HomeFeedPage(
     val notice: String? = null,
     val startupFeedKey: HomeStartupFeedKey? = null,
     val succeededSources: Set<HomeFeedSource> = sources,
-    val nextSourceCursors: Map<HomeFeedSource, Int> = emptyMap(),
+    val nextSourceCursors: Map<HomeFeedSource, Long> = emptyMap(),
+    val serverConfig: MobileFeedConfig? = null,
 )
+
+/**
+ * 已通过网页 Cookie（SESSDATA）登录但缺少移动端 access_token 时，不得降级为匿名手机推荐；
+ * 应失败回退到网页端以保留用户的个性化推荐流。仅真正未登录访客允许匿名手机推荐。
+ */
+internal fun shouldAllowAnonymousMobileFeed(
+    allowAnonymous: Boolean,
+    hasCookieSession: Boolean,
+): Boolean = allowAnonymous && !hasCookieSession
 
 /** 旧登录可能只拿到 tv/android token，缺少 android_hd 时 HD 推荐会退回手机端条数。 */
 internal fun resolveHomeFeedMissingTokenNotice(
@@ -125,19 +269,21 @@ internal fun mergeHomeFeedNotices(vararg notices: String?): String? =
         .joinToString("；")
         .ifBlank { null }
 
-/** 手机端推荐的 idx 是上一批最后一张卡的 idx（不是页码）；其它来源返回 null 走页码。 */
-internal fun resolveNextHomeFeedCursor(source: HomeFeedSource, videos: List<VideoItem>): Int? {
+/**
+ * 对齐官方 PegasusViewModel.I1：
+ * 手机端推荐的 idx 始终锚定顶部第一张卡（Long）；上滑加载更多（pull=false）保持当前顶部游标不变，
+ * 避免用尾部较小 idx 污染后续刷新水位线。其它来源返回 null 走页码递增。
+ */
+internal fun resolveNextHomeFeedCursor(
+    source: HomeFeedSource,
+    videos: List<VideoItem>,
+    isLoadMore: Boolean = false,
+    currentCursor: Long = 0L,
+): Long? {
     if (source != HomeFeedSource.MOBILE) return null
-    val lastIdx = videos.lastOrNull()?.id ?: return null
-    return lastIdx.takeIf { it > 0L && it <= Int.MAX_VALUE }?.toInt()
+    if (isLoadMore && currentCursor > 0L) return currentCursor
+    return videos.firstOrNull()?.id?.takeIf { it > 0L }
 }
-
-/** 首次进入 / 冷启动。 */
-internal const val HOME_FEED_FLUSH_DEFAULT = 5
-/** 下拉刷新。 */
-internal const val HOME_FEED_FLUSH_PULL_DOWN = 6
-/** 上滑加载更多。 */
-internal const val HOME_FEED_FLUSH_PULL_UP = 8
 
 internal fun usesWideMobileRecommendationCovers(style: HomeFeedCardStyle): Boolean =
     style != HomeFeedCardStyle.OFFICIAL
@@ -146,14 +292,36 @@ internal fun usesWideMobileRecommendationCovers(style: HomeFeedCardStyle): Boole
 internal fun mobileFeedCoverColumn(wideMobileCovers: Boolean): Int =
     if (wideMobileCovers) 1 else 2
 
-/** 官方 IndexParamInterceptor 在 feed/index 上补的页面状态参数（HD 2.5.1 / 6.5.0 一致）。 */
+/** 对齐官方 IndexParamInterceptor：按实时网络类型填 wifi / mobile / ""。 */
+internal fun resolveCurrentFeedNetworkType(context: Context? = NetworkModule.appContext): String {
+    if (context == null) return "wifi"
+    return try {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return "wifi"
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return ""
+        when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+            else -> ""
+        }
+    } catch (_: Throwable) {
+        "wifi"
+    }
+}
+
+/** 官方 IndexParamInterceptor 在 feed/index 上补的页面状态参数（对齐官方 9.26.0，不采集隐私设备指纹/应用列表）。 */
 private fun MutableMap<String, String>.putHomeFeedOfficialParams(
     guidance: String,
     httpsUrlReq: String,
+    loginEvent: Int = 0,
+    openEvent: String = "",
+    bannerHash: String = "",
+    network: String = "wifi",
 ) {
-    put("login_event", "0")
-    put("open_event", "")
-    put("banner_hash", "")
+    put("login_event", loginEvent.coerceAtLeast(0).toString())
+    put("open_event", openEvent)
+    put("banner_hash", bannerHash)
     put("interest_result", "")
     put("interest_id", "0")
     put("splash_ids", "")
@@ -170,7 +338,7 @@ private fun MutableMap<String, String>.putHomeFeedOfficialParams(
     put("inline_danmu", "2")
     put("video_mode", "0")
     put("volume_balance", "0")
-    put("network", "wifi")
+    put("network", network)
     put("device_name", android.os.Build.MODEL?.takeIf { it.isNotBlank() } ?: "android")
     put("device_type", "0")
     put("guidance", guidance)
@@ -178,12 +346,16 @@ private fun MutableMap<String, String>.putHomeFeedOfficialParams(
 }
 
 internal fun buildSignedHomeHdCredentialFeedParams(
-    pageIndex: Int,
+    pageIndex: Long,
     accessToken: String?,
     timestampSec: Long = AppSignUtils.getTimestamp(),
     columns: Int = DEFAULT_HOME_FEED_COLUMNS,
-    /** 请求场景：5=首次进入，6=下拉刷新，8=上滑加载更多。 */
+    /** 请求场景：对齐官方 PegasusFlush（0=首次进入，5=Tab点击，6=下拉刷新，7=顶部提示条，8=上滑加载更多）。 */
     flush: Int = HOME_FEED_FLUSH_DEFAULT,
+    loginEvent: Int = 0,
+    openEvent: String = "",
+    bannerHash: String = "",
+    network: String = resolveCurrentFeedNetworkType(),
 ): Map<String, String> {
     val params = buildMap {
         put("build", "2001100")
@@ -197,7 +369,7 @@ internal fun buildSignedHomeHdCredentialFeedParams(
         put("fnver", "0")
         put("force_host", "2")
         put("fourk", "1")
-        put("idx", pageIndex.toString())
+        put("idx", pageIndex.coerceAtLeast(0L).toString())
         put("mobi_app", HD_SIGNED_HOME_FEED_MOBI_APP)
         put("platform", "android")
         put("player_net", "1")
@@ -209,7 +381,14 @@ internal fun buildSignedHomeHdCredentialFeedParams(
         put("statistics", """{"appId":5,"platform":3,"version":"2.0.1","abtest":""}""")
         put("ts", timestampSec.toString())
         put("voice_balance", "0")
-        putHomeFeedOfficialParams(guidance = "0", httpsUrlReq = "0")
+        putHomeFeedOfficialParams(
+            guidance = "0",
+            httpsUrlReq = "0",
+            loginEvent = loginEvent,
+            openEvent = openEvent,
+            bannerHash = bannerHash,
+            network = network,
+        )
         if (accessToken != null) put("access_key", accessToken)
     }
     return AppSignUtils.signForAndroidHdLogin(params)
@@ -218,14 +397,18 @@ internal fun buildSignedHomeHdCredentialFeedParams(
 
 /** 手机端请求保留独立参数；签名必须使用颁发当前凭证的密钥。 */
 internal fun buildSignedHomePhoneFeedParams(
-    idx: Int,
+    idx: Long,
     accessToken: String,
     platform: String,
     columns: Int = DEFAULT_HOME_FEED_COLUMNS,
-    /** 请求场景：5=首次进入，6=下拉刷新，8=上滑加载更多。 */
+    /** 请求场景：对齐官方 PegasusFlush（0=首次进入，5=Tab点击，6=下拉刷新，7=顶部提示条，8=上滑加载更多）。 */
     flush: Int = HOME_FEED_FLUSH_DEFAULT,
     timestampSec: Long = AppSignUtils.getTimestamp(),
     wideMobileCovers: Boolean = true,
+    loginEvent: Int = 0,
+    openEvent: String = "",
+    bannerHash: String = "",
+    network: String = resolveCurrentFeedNetworkType(),
 ): Map<String, String> {
     require(accessToken.isNotBlank()) { localizedString(R.string.w17_no_app_token, "缺少移动端登录凭证") }
     require(platform == TokenManager.ACCESS_TOKEN_PLATFORM_TV ||
@@ -235,7 +418,7 @@ internal fun buildSignedHomePhoneFeedParams(
     // column=1 服务端只给单列 16:9 大封面，4:3 档要 column≥2 才是 small_cover_v2 的 4:3 封面。
     val minColumn = mobileFeedCoverColumn(wideMobileCovers)
     val params = buildMap {
-        put("idx", idx.toString())
+        put("idx", idx.coerceAtLeast(0L).toString())
         put("pull", if (flush == HOME_FEED_FLUSH_PULL_UP) "false" else "true")
         put("flush", flush.toString())
         put("column", columns.coerceIn(minColumn, MAX_HOME_FEED_REQUEST_COLUMNS).toString())
@@ -245,10 +428,17 @@ internal fun buildSignedHomePhoneFeedParams(
         put("access_key", accessToken)
         put("appkey", if (android) AppSignUtils.ANDROID_APP_KEY else AppSignUtils.TV_APP_KEY)
         put("ts", timestampSec.toString())
-        put("mobi_app", "android")
+        put("mobi_app", PHONE_SIGNED_HOME_FEED_MOBI_APP)
         put("device", "android")
-        put("build", "8130300")
-        putHomeFeedOfficialParams(guidance = "1", httpsUrlReq = "1")
+        put("build", "8430300")
+        putHomeFeedOfficialParams(
+            guidance = "1",
+            httpsUrlReq = "1",
+            loginEvent = loginEvent,
+            openEvent = openEvent,
+            bannerHash = bannerHash,
+            network = network,
+        )
     }
     return if (android) AppSignUtils.signForAndroidApi(params) else AppSignUtils.signForTvLogin(params)
 }
@@ -280,6 +470,9 @@ internal fun mergeHomeFeedResults(
 
 internal fun mergeOrderedHomeFeedResults(
     orderedResults: List<Pair<HomeFeedSource, Result<List<VideoItem>>>>,
+    isLoadMore: Boolean = false,
+    currentCursors: HomeFeedSourceCursors = HomeFeedSourceCursors(),
+    serverConfig: MobileFeedConfig? = null,
 ): Result<HomeFeedPage> {
     orderedResults.forEach { (_, result) ->
         (result.exceptionOrNull() as? CancellationException)?.let { throw it }
@@ -331,9 +524,16 @@ internal fun mergeOrderedHomeFeedResults(
             notice = fallbackMessage,
             succeededSources = succeededSources,
             nextSourceCursors = orderedResults.mapNotNull { (source, result) ->
-                result.getOrNull()?.let { videos -> resolveNextHomeFeedCursor(source, videos) }
-                    ?.let { cursor -> source to cursor }
+                result.getOrNull()?.let { videos ->
+                    resolveNextHomeFeedCursor(
+                        source = source,
+                        videos = videos,
+                        isLoadMore = isLoadMore,
+                        currentCursor = currentCursors.indexFor(source),
+                    )
+                }?.let { cursor -> source to cursor }
             }.toMap(),
+            serverConfig = serverConfig,
         )
     )
 }

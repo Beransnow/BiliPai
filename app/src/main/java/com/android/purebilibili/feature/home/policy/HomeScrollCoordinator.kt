@@ -120,6 +120,16 @@ internal fun resolveHomeHeaderRevealConsumedY(
     minOf(deltaY, (-currentHeaderOffsetPx).coerceAtLeast(0f))
 } else 0f
 
+/**
+ * 下拉刷新处于拉出/回弹态时（含内嵌页），始终保护顶栏不被回收上滑误折叠；
+ * 仅请求中且未拉出时只在列表贴顶生效，避免刷新期间向下浏览被锁死展开。
+ */
+internal fun shouldGuardHomeHeaderDuringRefresh(
+    refreshInteractionActive: Boolean,
+    refreshPullActive: Boolean,
+    listAtTop: Boolean,
+): Boolean = refreshPullActive || (refreshInteractionActive && listAtTop)
+
 internal fun shouldExpandHomeHeaderForSettledPage(
     currentHeaderOffsetPx: Float,
     firstVisibleItemIndex: Int,

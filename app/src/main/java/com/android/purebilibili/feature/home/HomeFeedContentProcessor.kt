@@ -49,6 +49,8 @@ internal suspend fun prepareHomeFeedMerge(
     requestVideos: List<VideoItem> = currentVideos,
     preserveLoadedPages: Boolean = false,
     reuseRecommendationAvatars: Boolean = false,
+    serverFeedTopClean: Boolean = false,
+    serverHistoryCacheSize: Int = 0,
     filterRetainedVideos: suspend (List<VideoItem>) -> List<VideoItem> = { it },
 ): PreparedHomeFeedMerge {
     val removedKeys = if (requestVideos === currentVideos) emptySet() else {
@@ -60,17 +62,25 @@ internal suspend fun prepareHomeFeedMerge(
     val eligibleResponse = if (removedKeys.isEmpty()) responseVideos else {
         responseVideos.filterNot { keySelector(it) in removedKeys }
     }
-    val retainedVideos = if (isIncrementalRefresh) filterRetainedVideos(currentVideos) else currentVideos
+    val effectiveIncremental = isIncrementalRefresh && !serverFeedTopClean
+    val retainedVideos = if (effectiveIncremental) filterRetainedVideos(currentVideos) else currentVideos
     val incoming = selectHomeFeedIncomingVideos(
-        eligibleResponse, retainedVideos, isLoadMore || preserveLoadedPages, isIncrementalRefresh,
+        eligibleResponse, retainedVideos, isLoadMore || (preserveLoadedPages && !serverFeedTopClean), effectiveIncremental,
     )
     var addedCount = 0
     val merged = when {
         isLoadMore -> appendDistinctByKey(currentVideos, incoming, keySelector)
-        isIncrementalRefresh -> {
+        serverFeedTopClean -> {
+            addedCount = incoming.size
+            incoming
+        }
+        effectiveIncremental -> {
             val prepended = prependDistinctByKey(retainedVideos, incoming, keySelector)
             addedCount = (prepended.size - retainedVideos.size).coerceAtLeast(0)
-            val keptOldCount = resolveHomeRefreshKeptOldItemCount(retainedVideos.size)
+            val keptOldCount = resolveHomeRefreshKeptOldItemCount(
+                oldCount = retainedVideos.size,
+                serverHistoryCacheSize = serverHistoryCacheSize,
+            )
             if (keptOldCount < retainedVideos.size) prepended.take(addedCount + keptOldCount)
             else prepended
         }
