@@ -25,8 +25,11 @@ internal fun isHardwareVideoDecoderInfo(
 }
 
 object MediaUtils {
-    // 解码器探测结果缓存：codecInfos 在进程生命周期内不变，避免每次切画质都重新枚举
+    // 解码器探测结果缓存：codecInfos 在进程生命周期内不变，避免每次切画质或按不同编码查询都重复发起 MediaCodecList IPC
     private val decoderSupportCache = ConcurrentHashMap<String, Boolean>()
+    private val regularCodecInfos: Array<android.media.MediaCodecInfo> by lazy {
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+    }
     // 当前前台窗口 Display 的 HDR 能力快照（仅存不可变 IntArray，不持有任何 Activity/Display 引用）。
     // 让传入 ApplicationContext 的 ViewModel / 预热器也能感知折叠屏副屏或外接显示器的真实 HDR 能力。
     @Volatile
@@ -210,7 +213,7 @@ object MediaUtils {
         val cacheKey = "dovi-profile:${requiredProfileNumber ?: "any"}"
         return decoderSupportCache.getOrPut(cacheKey) {
             try {
-                val codecs = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+                val codecs = regularCodecInfos
                 codecs.any { codec ->
                     if (codec.isEncoder) return@any false
                     codec.supportedTypes.any { type ->
@@ -240,7 +243,7 @@ object MediaUtils {
     }
 
     private fun hasHevcMain10Decoder(): Boolean = decoderSupportCache.getOrPut("hevc-main10") {
-        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
+        runCatching { regularCodecInfos }.getOrDefault(emptyArray()).any { codec ->
             !codec.isEncoder && codec.supportedTypes.any { type ->
                 type.equals("video/hevc", ignoreCase = true) &&
                     codec.getCapabilitiesForType(type).profileLevels.any { profile ->
@@ -329,8 +332,7 @@ object MediaUtils {
 
     private fun queryDecoderSupport(mimeType: String, requireHardware: Boolean): Boolean {
         try {
-            val list = MediaCodecList(MediaCodecList.REGULAR_CODECS)
-            val codecs = list.codecInfos
+            val codecs = regularCodecInfos
             for (codec in codecs) {
                 if (codec.isEncoder) continue
                 if (requireHardware) {

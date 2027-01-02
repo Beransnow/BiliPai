@@ -23,14 +23,11 @@ fun isSubscriptionPluginOrFeedEnabled(
     val scripts = runCatching {
         BiliPaiJsPluginInstallStore.createDefault(context).listInstalledPlugins()
     }.getOrDefault(emptyList())
-    val jsFeedEnabled = scripts.any { installed ->
+    return scripts.any { installed ->
         installed.enabled &&
             PluginCapability.FEED_SOURCE in installed.grantedCapabilities &&
             PluginCapability.NETWORK in installed.grantedCapabilities
     }
-    if (jsFeedEnabled) return true
-
-    return loadEnabledFeedSources(context).isNotEmpty()
 }
 
 fun loadEnabledFeedSources(context: Context): List<FeedSource> {

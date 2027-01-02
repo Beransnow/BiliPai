@@ -14,16 +14,12 @@ import org.json.JSONObject
 
 class BiliPaiFirebaseMessagingService : FirebaseMessagingService() {
 
-    override fun onCreate() {
-        com.android.purebilibili.core.util.FirebaseRuntime.ensureInitialized(this)
-        super.onCreate()
-    }
-
     override fun onNewToken(token: String) {
         val trimmed = token.trim()
         if (trimmed.isEmpty()) return
         val appContext = applicationContext
         val saved = runBlocking(Dispatchers.IO) {
+            com.android.purebilibili.core.util.FirebaseRuntime.ensureInitialized(appContext)
             withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
                 PushConfigStore.setFcmToken(appContext, trimmed)
             }
@@ -35,6 +31,7 @@ class BiliPaiFirebaseMessagingService : FirebaseMessagingService() {
         val rawBytes = extractRawPayloadBytes(message.data) ?: return
         val appContext = applicationContext
         val outcome = runBlocking(Dispatchers.IO) {
+            com.android.purebilibili.core.util.FirebaseRuntime.ensureInitialized(appContext)
             withTimeoutOrNull(SERVICE_TIMEOUT_MS) {
                 PushIngressRouter.handleIncoming(
                     context = appContext,

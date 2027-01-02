@@ -195,6 +195,7 @@ import com.android.purebilibili.core.player.PlaybackProgressManager
 import com.android.purebilibili.feature.video.handoff.PlaybackHandoffCodec
 import com.android.purebilibili.feature.video.handoff.PlaybackHandoffPayload
 import com.android.purebilibili.feature.video.handoff.PlaybackHandoffRegistry
+import com.android.purebilibili.feature.video.player.applyPipPresentationMetadata
 import com.android.purebilibili.feature.video.player.buildPipPlaybackRemoteActions
 import com.android.purebilibili.feature.video.ui.overlay.FullscreenPlayerOverlay
 import com.android.purebilibili.feature.audio.player.AudioNowPlayingSession
@@ -1645,6 +1646,21 @@ class MainActivity : AppCompatActivity() {
                             )
                             .background(MaterialTheme.colorScheme.background)  // 📐 [修复] 防止平板端返回后出现黑边
                     ) {
+                    CompositionLocalProvider(
+                        com.android.purebilibili.core.ui.LocalAppStatusPillGlassSurfaceProvider provides
+                            com.android.purebilibili.core.ui.popup.BiliPaiStatusPillGlassSurfaceProvider,
+                    ) {
+                    com.android.purebilibili.core.ui.AppStatusPillBackdropHost(
+                        enabled = systemSplashExited && !isAppScreenshotBlockedBySplash &&
+                            !isPipRenderingActive && appScreenshotRegionBitmap == null,
+                    ) {
+                    val rootGlassTuning =
+                        com.android.purebilibili.feature.home.components.LocalLiquidGlassRenderConfig.current.tuning
+                    com.android.purebilibili.core.ui.popup.AppGlassPopupHost(
+                        glassAvailable = com.android.purebilibili.core.ui.LocalAppThemeConfig.current.popupGlassEnabled &&
+                            com.android.purebilibili.core.ui.blur.shouldAllowHomeChromeLiquidGlass(android.os.Build.VERSION.SDK_INT),
+                        tuning = rootGlassTuning,
+                    ) {
                     AppSurface(
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
@@ -1654,7 +1670,14 @@ class MainActivity : AppCompatActivity() {
                         Box(
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            LaunchedEffect(isInPipMode, miniPlayerManager.isPlaying, miniPlayerManager.videoAspectRatio) {
+                            LaunchedEffect(
+                                isInPipMode,
+                                miniPlayerManager.isPlaying,
+                                miniPlayerManager.videoAspectRatio,
+                                miniPlayerManager.currentTitle,
+                                miniPlayerManager.currentOwner,
+                                miniPlayerManager.isLiveMode,
+                            ) {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPipMode) {
                                     val audioModeAutoPipEnabled =
                                         SettingsManager.getAudioModeAutoPipEnabledSync(this@MainActivity)
@@ -1668,8 +1691,13 @@ class MainActivity : AppCompatActivity() {
                                         .setActions(
                                             buildPipPlaybackRemoteActions(
                                                 context = this@MainActivity,
-                                                player = miniPlayerManager.player
+                                                player = miniPlayerManager.player,
+                                                isLiveMode = miniPlayerManager.isLiveMode,
                                             )
+                                        )
+                                        .applyPipPresentationMetadata(
+                                            title = miniPlayerManager.currentTitle,
+                                            subtitle = miniPlayerManager.currentOwner,
                                         )
                                         .apply {
                                             miniPlayerManager.resolvePipSourceBoundsPx()?.let(::setSourceRectHint)
@@ -1978,6 +2006,18 @@ class MainActivity : AppCompatActivity() {
                                     miniPlayerManager.exitMiniMode(animate = false)
                                     pendingNavigationRoute =
                                         ScreenRoutes.Live.createRoute(roomId, liveTitle, liveUname)
+                                } else if (miniPlayerManager.isBangumiMode && miniPlayerManager.currentBangumiSeasonId > 0L) {
+                                    val seasonId = miniPlayerManager.currentBangumiSeasonId
+                                    val epId = miniPlayerManager.currentBangumiEpId
+                                    val isCourse = miniPlayerManager.currentBangumiIsCourse
+                                    val resumePositionMs = miniPlayerManager.player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+                                    miniPlayerManager.exitMiniMode(animate = false)
+                                    pendingNavigationRoute = ScreenRoutes.BangumiPlayer.createRoute(
+                                        seasonId = seasonId,
+                                        epId = epId,
+                                        resumePositionMs = resumePositionMs,
+                                        isCourse = isCourse,
+                                    )
                                 } else {
                                     // 「返回播放详情」：回详情页，不强制全屏
                                     miniPlayerManager.currentBvid?.let { bvid ->
@@ -2013,14 +2053,28 @@ class MainActivity : AppCompatActivity() {
                                 miniPlayerManager.enterMiniMode(forced = true)
                             },
                             onNavigateToDetail = {
-                                //  关闭全屏覆盖层并导航到视频详情页
+                                //  关闭全屏覆盖层并导航到视频或番剧详情页
                                 showFullscreen = false
-                                miniPlayerManager.currentBvid?.let { bvid ->
-                                    miniPlayerManager.isNavigatingToVideo = true
+                                if (miniPlayerManager.isBangumiMode && miniPlayerManager.currentBangumiSeasonId > 0L) {
+                                    val seasonId = miniPlayerManager.currentBangumiSeasonId
+                                    val epId = miniPlayerManager.currentBangumiEpId
+                                    val isCourse = miniPlayerManager.currentBangumiIsCourse
+                                    val resumePositionMs = miniPlayerManager.player?.currentPosition?.coerceAtLeast(0L) ?: 0L
                                     miniPlayerManager.exitMiniMode(animate = false)
-                                    //  [修复] 使用正确的 cid，而不是 0
-                                    val cid = miniPlayerManager.currentCid
-                                    pendingNavigationRoute = resolveMainActivityVideoRoute(bvid = bvid, cid = cid)
+                                    pendingNavigationRoute = ScreenRoutes.BangumiPlayer.createRoute(
+                                        seasonId = seasonId,
+                                        epId = epId,
+                                        resumePositionMs = resumePositionMs,
+                                        isCourse = isCourse,
+                                    )
+                                } else {
+                                    miniPlayerManager.currentBvid?.let { bvid ->
+                                        miniPlayerManager.isNavigatingToVideo = true
+                                        miniPlayerManager.exitMiniMode(animate = false)
+                                        //  [修复] 使用正确的 cid，而不是 0
+                                        val cid = miniPlayerManager.currentCid
+                                        pendingNavigationRoute = resolveMainActivityVideoRoute(bvid = bvid, cid = cid)
+                                    }
                                 }
                             }
                         )
@@ -2214,11 +2268,6 @@ class MainActivity : AppCompatActivity() {
                         extraBottomClearance = if (showAudioNowPlaying) 64.dp else 0.dp,
                         enabled = systemSplashExited && !customSplashVisible &&
                             !isPipRenderingActive && !isFullscreenPlayerLocked && appScreenshotRegionBitmap == null
-                    )
-
-                    AppStatusPillHost(
-                        enabled = systemSplashExited && !customSplashVisible &&
-                            !isPipRenderingActive && appScreenshotRegionBitmap == null,
                     )
 
                     appScreenshotRegionBitmap?.let { bitmap ->
@@ -2597,6 +2646,9 @@ class MainActivity : AppCompatActivity() {
                     }
                     }
                     }
+                    }
+                    }
+                    }
                 }
                 }
                 }
@@ -2872,8 +2924,13 @@ class MainActivity : AppCompatActivity() {
                 .setActions(
                     buildPipPlaybackRemoteActions(
                         context = this,
-                        player = miniPlayerManager.player
+                        player = miniPlayerManager.player,
+                        isLiveMode = miniPlayerManager.isLiveMode,
                     )
+                )
+                .applyPipPresentationMetadata(
+                    title = miniPlayerManager.currentTitle,
+                    subtitle = miniPlayerManager.currentOwner,
                 )
                 .apply {
                     miniPlayerManager.resolvePipSourceBoundsPx()?.let(::setSourceRectHint)

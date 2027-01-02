@@ -1,6 +1,9 @@
 package com.android.purebilibili.app
 
+import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
+import android.os.Build
 import com.android.purebilibili.R
 import com.android.purebilibili.core.util.localizedString
 
@@ -124,4 +127,23 @@ internal fun resolveAppNotificationChannels(): List<AppNotificationChannelSpec> 
             silent = false,
         ),
     )
+}
+
+internal fun resolveAppNotificationChannelSpec(channelId: String): AppNotificationChannelSpec? =
+    resolveAppNotificationChannels().firstOrNull { it.id == channelId }
+
+internal fun ensureAppNotificationChannel(context: Context, channelId: String) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val manager = context.getSystemService(NotificationManager::class.java) ?: return
+    if (manager.getNotificationChannel(channelId) != null) return
+    val spec = resolveAppNotificationChannelSpec(channelId) ?: return
+    val channel = NotificationChannel(spec.id, spec.name, spec.importance).apply {
+        description = spec.description
+        setShowBadge(spec.showBadge)
+        if (spec.silent) {
+            setSound(null, null)
+            enableVibration(false)
+        }
+    }
+    manager.createNotificationChannel(channel)
 }

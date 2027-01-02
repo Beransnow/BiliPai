@@ -2,12 +2,78 @@ package com.android.purebilibili.core.util
 
 import android.content.Context
 import android.content.res.Resources
+import android.os.Build
 import android.provider.Settings
+import android.view.Window
+import android.view.WindowManager
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 private const val DEFAULT_MIN_SYSTEM_BRIGHTNESS = 1
 private const val DEFAULT_MAX_SYSTEM_BRIGHTNESS = 255
 private const val KEY_SCREEN_BRIGHTNESS_FLOAT = "screen_brightness_float"
+
+// AOSP BrightnessUtils (API 28+) HLG perceptual curve constants used by Android's system brightness slider.
+private const val BRIGHTNESS_GAMMA_R = 0.5f
+private const val BRIGHTNESS_GAMMA_A = 0.17883277f
+private const val BRIGHTNESS_GAMMA_B = 0.28466892f
+private const val BRIGHTNESS_GAMMA_C = 0.55991073f
+
+internal fun convertLinearToPerceptualBrightness(linearFraction: Float): Float {
+    if (!linearFraction.isFinite()) return 0.5f
+    val clamped = linearFraction.coerceIn(0f, 1f)
+    if (clamped <= 0f) return 0f
+    if (clamped >= 1f) return 1f
+    val scaled = clamped * 12f
+    val gamma = if (scaled <= 1f) {
+        sqrt(scaled) * BRIGHTNESS_GAMMA_R
+    } else {
+        BRIGHTNESS_GAMMA_A * ln(scaled - BRIGHTNESS_GAMMA_B) + BRIGHTNESS_GAMMA_C
+    }
+    return gamma.coerceIn(0f, 1f)
+}
+
+internal fun convertPerceptualToLinearBrightness(perceptualFraction: Float): Float {
+    if (!perceptualFraction.isFinite()) return 0.5f
+    val clamped = perceptualFraction.coerceIn(0f, 1f)
+    if (clamped <= 0f) return 0f
+    if (clamped >= 1f) return 1f
+    val scaled = if (clamped <= BRIGHTNESS_GAMMA_R) {
+        val ratio = clamped / BRIGHTNESS_GAMMA_R
+        ratio * ratio
+    } else {
+        exp((clamped - BRIGHTNESS_GAMMA_C) / BRIGHTNESS_GAMMA_A) + BRIGHTNESS_GAMMA_B
+    }
+    return (scaled / 12f).coerceIn(0f, 1f)
+}
+
+internal fun linearBrightnessToSliderFraction(
+    linearFraction: Float,
+    usePerceptualCurve: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P,
+): Float {
+    if (!linearFraction.isFinite()) return 0.5f
+    val clamped = linearFraction.coerceIn(0f, 1f)
+    return if (usePerceptualCurve) {
+        convertLinearToPerceptualBrightness(clamped)
+    } else {
+        clamped
+    }
+}
+
+internal fun sliderFractionToLinearBrightness(
+    sliderFraction: Float,
+    usePerceptualCurve: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P,
+): Float {
+    if (!sliderFraction.isFinite()) return 0.5f
+    val clamped = sliderFraction.coerceIn(0f, 1f)
+    return if (usePerceptualCurve) {
+        convertPerceptualToLinearBrightness(clamped)
+    } else {
+        clamped
+    }
+}
 
 internal data class SystemBrightnessRange(
     val min: Int,
@@ -54,6 +120,10 @@ enum class SystemBrightnessWriteStatus {
     WRITE_FAILED,
 }
 
+internal fun shouldClearWindowBrightnessOverrideAfterSystemWrite(
+    status: SystemBrightnessWriteStatus,
+): Boolean = status == SystemBrightnessWriteStatus.SUCCESS
+
 object SystemBrightnessController {
 
     private const val TAG = "SystemBrightness"
@@ -86,6 +156,23 @@ object SystemBrightnessController {
         )
     }
 
+    fun linearToSliderFraction(linearFraction: Float): Float =
+        linearBrightnessToSliderFraction(linearFraction)
+
+    fun sliderToWindowBrightness(sliderFraction: Float): Float =
+        sliderFractionToLinearBrightness(sliderFraction).coerceIn(0f, 1f)
+
+    fun readWindowOrSystemBrightnessFraction(
+        context: Context,
+        windowBrightness: Float,
+        fallback: Float = 0.5f,
+    ): Float {
+        if (windowBrightness >= 0f && windowBrightness.isFinite()) {
+            return linearBrightnessToSliderFraction(windowBrightness)
+        }
+        return readSystemBrightnessFraction(context, fallback)
+    }
+
     fun readSystemBrightnessFraction(
         context: Context,
         fallback: Float = 0.5f,
@@ -95,7 +182,7 @@ object SystemBrightnessController {
             Settings.System.getFloat(resolver, KEY_SCREEN_BRIGHTNESS_FLOAT)
         }.getOrNull()
         if (floatBrightness != null && floatBrightness.isFinite() && floatBrightness in 0f..1f) {
-            return floatBrightness
+            return linearBrightnessToSliderFraction(floatBrightness)
         }
         return runCatching {
             val rawValue = Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS)
@@ -104,8 +191,16 @@ object SystemBrightnessController {
                 configuredMax = configuredRange.max,
                 observedValue = rawValue,
             )
-            normalizeSystemBrightness(rawValue, range)
+            linearBrightnessToSliderFraction(normalizeSystemBrightness(rawValue, range))
         }.getOrDefault(fallback)
+    }
+
+    fun clearWindowBrightnessOverride(window: Window?) {
+        val layoutParams = window?.attributes ?: return
+        if (layoutParams.screenBrightness != WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) {
+            layoutParams.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = layoutParams
+        }
     }
 
     fun writeSystemBrightnessFraction(
@@ -118,7 +213,8 @@ object SystemBrightnessController {
         fraction: Float,
     ): SystemBrightnessWriteStatus {
         if (!Settings.System.canWrite(context)) return SystemBrightnessWriteStatus.PERMISSION_DENIED
-        val clamped = fraction.coerceIn(0.01f, 1f)
+        val clampedSlider = fraction.coerceIn(0f, 1f)
+        val linearBrightness = sliderFractionToLinearBrightness(clampedSlider)
         val resolver = context.contentResolver
         return try {
             val currentMode = runCatching {
@@ -139,19 +235,22 @@ object SystemBrightnessController {
                 configuredMax = configuredRange.max,
                 observedValue = currentRaw,
             )
-            val targetValue = denormalizeSystemBrightness(clamped, range)
+            val targetValue = denormalizeSystemBrightness(linearBrightness, range)
             val intWritten = Settings.System.putInt(
                 resolver,
                 Settings.System.SCREEN_BRIGHTNESS,
                 targetValue,
             )
             val floatWritten = runCatching {
-                Settings.System.putFloat(resolver, KEY_SCREEN_BRIGHTNESS_FLOAT, clamped)
+                Settings.System.putFloat(resolver, KEY_SCREEN_BRIGHTNESS_FLOAT, linearBrightness)
             }.getOrDefault(false)
             if (intWritten || floatWritten) {
                 SystemBrightnessWriteStatus.SUCCESS
             } else {
-                Logger.w(TAG, "writeSystemBrightnessFraction returned false (target=$targetValue, clamped=$clamped)")
+                Logger.w(
+                    TAG,
+                    "writeSystemBrightnessFraction returned false (target=$targetValue, linear=$linearBrightness, slider=$clampedSlider)",
+                )
                 SystemBrightnessWriteStatus.WRITE_FAILED
             }
         } catch (error: SecurityException) {

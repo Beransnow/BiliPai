@@ -91,7 +91,10 @@ object TokenManager {
 
     /** Read-only service-process session; never restores or writes SharedPreferences. */
     suspend fun refreshServiceSession(context: Context): Unit = notificationSessionRefreshMutex.withLock {
-        applyNotificationSession(context.dataStore.data.first())
+        val prefs = context.dataStore.data.first()
+        withContext(Dispatchers.IO) {
+            applyNotificationSession(prefs)
+        }
     }
 
     /** The caller owns this collection and cancels it with its Service lifecycle. */

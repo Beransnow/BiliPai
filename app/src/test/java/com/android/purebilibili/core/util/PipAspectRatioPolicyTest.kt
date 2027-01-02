@@ -63,6 +63,59 @@ class PipAspectRatioPolicyTest {
     }
 
     @Test
+    fun `uninitialized zero dimensions with portrait fallback resolves to 9 to 16`() {
+        val rational = resolveSafePipRational(0, 0, fallbackPortrait = true)
+        assertEquals(9, rational.numerator)
+        assertEquals(16, rational.denominator)
+    }
+
+    @Test
+    fun `anamorphic pixel aspect ratio is applied and strictly clamped within Android bounds`() {
+        val wide = resolveSafePipRational(1000, 1000, pixelWidthHeightRatio = 3f)
+        assertEquals(239, wide.numerator)
+        assertEquals(100, wide.denominator)
+
+        val tall = resolveSafePipRational(1000, 1000, pixelWidthHeightRatio = 0.25f)
+        assertEquals(100, tall.numerator)
+        assertEquals(239, tall.denominator)
+        assertTrue(tall.ratio >= PIP_MIN_ASPECT_RATIO)
+    }
+
+    @Test
+    fun `pip failure result distinguishes permission denied from temporary unavailability`() {
+        assertEquals(
+            com.android.purebilibili.feature.video.player.SystemPipEntryResult.PERMISSION_DENIED,
+            com.android.purebilibili.feature.video.player.resolveSystemPipFailureResult(permissionGranted = false),
+        )
+        assertEquals(
+            com.android.purebilibili.feature.video.player.SystemPipEntryResult.TEMPORARILY_UNAVAILABLE,
+            com.android.purebilibili.feature.video.player.resolveSystemPipFailureResult(permissionGranted = true),
+        )
+    }
+
+    @Test
+    fun `pip entry action respects supportsInAppMini fallback for non-bilibili sources`() {
+        assertEquals(
+            com.android.purebilibili.feature.video.ui.components.PlayerPipEntryAction.InAppMini,
+            com.android.purebilibili.feature.video.ui.components.resolvePlayerPipEntryAction(
+                mode = com.android.purebilibili.core.store.SettingsManager.MiniPlayerMode.IN_APP_ONLY,
+                systemPipSupported = true,
+                backgroundPlaybackEnabled = true,
+                supportsInAppMini = true,
+            ),
+        )
+        assertEquals(
+            com.android.purebilibili.feature.video.ui.components.PlayerPipEntryAction.SystemPip,
+            com.android.purebilibili.feature.video.ui.components.resolvePlayerPipEntryAction(
+                mode = com.android.purebilibili.core.store.SettingsManager.MiniPlayerMode.IN_APP_ONLY,
+                systemPipSupported = true,
+                backgroundPlaybackEnabled = true,
+                supportsInAppMini = false,
+            ),
+        )
+    }
+
+    @Test
     fun `pip params update is blocked when activity is finishing or destroyed`() {
         assertEquals(true, canUpdateActivityPictureInPictureParams(isFinishing = false, isDestroyed = false))
         assertEquals(false, canUpdateActivityPictureInPictureParams(isFinishing = true, isDestroyed = false))

@@ -44,3 +44,17 @@ fun Modifier.appHorizontalScroll(
     } else this
     return modifier.horizontalScroll(state, enabled, flingBehavior, reverseScrolling)
 }
+
+@Composable
+fun Modifier.appHorizontalScroll(
+    state: ScrollState,
+    overscrollEffect: OverscrollEffect?,
+    enabled: Boolean = true,
+    flingBehavior: FlingBehavior? = null,
+    reverseScrolling: Boolean = false,
+): Modifier {
+    val modifier = if (enabled) {
+        appScrollBoundaryHaptics(state, reverseScrolling, Orientation.Horizontal)
+    } else this
+    return modifier.horizontalScroll(state, overscrollEffect, enabled, flingBehavior, reverseScrolling)
+}

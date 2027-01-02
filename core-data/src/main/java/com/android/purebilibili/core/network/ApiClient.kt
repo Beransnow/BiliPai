@@ -3,6 +3,7 @@ package com.android.purebilibili.core.network
 
 import android.content.Context
 import com.android.purebilibili.core.network.policy.isHdSignedHomeFeedRequest
+import com.android.purebilibili.core.network.policy.isPhoneSignedHomeFeedRequest
 import com.android.purebilibili.core.network.policy.shouldEnableTrustAllCertificates
 import com.android.purebilibili.core.store.TokenManager
 import com.android.purebilibili.core.store.AccountSessionStore
@@ -3919,6 +3920,9 @@ object NetworkModule {
                 val isHdFeedRequest = isHdSignedHomeFeedRequest(
                     url.host, url.encodedPath, url.queryParameter("mobi_app"),
                 )
+                val isPhoneFeedRequest = isPhoneSignedHomeFeedRequest(
+                    url.host, url.encodedPath, url.queryParameter("mobi_app"),
+                )
                 val isFeedDislikeRequest = url.host == "app.bilibili.com" &&
                     (url.encodedPath == "/x/feed/dislike" || url.encodedPath == "/x/feed/dislike/cancel")
                 val isStoryFeedRequest = url.host == "app.bilibili.com" &&
@@ -3996,21 +4000,33 @@ object NetworkModule {
                         .header("app-key", "android64")
                         .header("bili-http-engine", "cronet")
                 }
-                if (isHdFeedRequest) {
-                    val account = original.tag(AccountCookieSession::class.java)?.seed
-                    val mid = account?.get("DedeUserID")
+                if (isHdFeedRequest || isPhoneFeedRequest) {
+                    val sessionTag = original.tag(AccountCookieSession::class.java)
+                    val account = sessionTag?.seed
+                    val mid = if (sessionTag != null) {
+                        account?.get("DedeUserID")
+                    } else {
+                        TokenManager.midCache?.takeIf { it > 0L }?.toString()
+                    }
+                    val appBuvid = account?.get("buvid3")?.takeIf { it.isNotBlank() }
+                        ?: TokenManager.buvid3Cache.orEmpty()
                     builder
                         .header("app-key", "android64")
-                        .header("buvid", account?.get("buvid3") ?: TokenManager.buvid3Cache.orEmpty())
-                        .header("fp_local", HOME_FEED_FP)
-                        .header("fp_remote", HOME_FEED_FP)
-                        .header("session_id", HOME_FEED_SESSION_ID)
                         .header("env", "prod")
                         .header("bili-http-engine", "cronet")
-                        .header("x-bili-trace-id", "11111111111111111111111111111111:1111111111111111:0:0")
                         .header("x-bili-aurora-eid", mid?.let(::encodeBiliAuroraEid).orEmpty())
                         .header("x-bili-aurora-zone", "sh001")
+                    if (appBuvid.isNotBlank()) {
+                        builder.header("buvid", appBuvid)
+                    }
                     if (mid != null) builder.header("x-bili-mid", mid)
+                    if (isHdFeedRequest) {
+                        builder
+                            .header("fp_local", HOME_FEED_FP)
+                            .header("fp_remote", HOME_FEED_FP)
+                            .header("session_id", HOME_FEED_SESSION_ID)
+                            .header("x-bili-trace-id", "11111111111111111111111111111111:1111111111111111:0:0")
+                    }
                     if (explicitReferer.isNullOrBlank()) builder.header("Referer", "https://www.bilibili.com")
                 }
                 if (androidHdLoginAppKeyHeader != null) {

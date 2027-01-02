@@ -89,3 +89,26 @@ fun shouldRenderMaterialPullToRefreshIndicator(
     if (isRefreshing) return gateActive || (inViewport && resumed)
     return gateActive
 }
+
+/**
+ * Whether Miuix's native pull-to-refresh container is actively pulled or rebounding
+ * (excluding steady-state Refreshing / RefreshComplete so scrolling away while loading
+ * does not pin collapsible headers open).
+ */
+fun isMiuixPullToRefreshPullActive(
+    dragOffset: Float,
+    refreshState: top.yukonga.miuix.kmp.basic.RefreshState,
+): Boolean = dragOffset > 0f && (
+    refreshState == top.yukonga.miuix.kmp.basic.RefreshState.Pulling ||
+        refreshState == top.yukonga.miuix.kmp.basic.RefreshState.ThresholdReached
+    )
+
+/**
+ * Whether Material 3's pull-to-refresh container is actively pulled or rebounding
+ * (excluding steady-state refreshing).
+ */
+fun isMaterialPullToRefreshPullActive(
+    isRefreshing: Boolean,
+    distanceFraction: Float,
+    isAnimating: Boolean,
+): Boolean = !isRefreshing && (distanceFraction > 0f || isAnimating)

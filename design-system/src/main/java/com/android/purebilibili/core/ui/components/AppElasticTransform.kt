@@ -22,6 +22,9 @@ const val APP_POPUP_ELASTIC_EXPANSION_RATIO = 0.10f
 /** 与常见返回控件相同的拖动尺度，避免大弹窗稀释同一段手指位移。 */
 const val APP_POPUP_ELASTIC_DRAG_REFERENCE_DP = 40f
 
+/** 普通控件单轴拖拽附加拉伸的渐近上限，避免大幅拖拽导致液态玻璃纹理欠采样与描边/图标失真。 */
+const val APP_ELASTIC_MAX_DRAG_STRETCH = 0.14f
+
 /** 以调用方的基础扩展为下限，按短边比例放大弹窗的按压缩放增益。 */
 fun appPopupElasticExpansionPx(minDimensionPx: Float, baseExpansionPx: Float): Float =
     maxOf(baseExpansionPx, minDimensionPx * APP_POPUP_ELASTIC_EXPANSION_RATIO)
@@ -59,15 +62,27 @@ fun resolveAppElasticTransform(
     val angle = atan2(drag.y, drag.x)
     val translation = resolveAppElasticDragTranslation(size, drag, feedbackStrength)
     val translationLimit = minDimension * 0.25f
+    val rawStretchX = dragScale * abs(cos(angle) * dragX) *
+        (if (normalizeToShortSide) 1f else (width / height).coerceAtMost(1f))
+    val rawStretchY = dragScale * abs(sin(angle) * dragY) *
+        (if (normalizeToShortSide) 1f else (height / width).coerceAtMost(1f))
+    val stretchX = if (normalizeToShortSide) {
+        rawStretchX
+    } else {
+        APP_ELASTIC_MAX_DRAG_STRETCH * tanh(rawStretchX / APP_ELASTIC_MAX_DRAG_STRETCH)
+    }
+    val stretchY = if (normalizeToShortSide) {
+        rawStretchY
+    } else {
+        APP_ELASTIC_MAX_DRAG_STRETCH * tanh(rawStretchY / APP_ELASTIC_MAX_DRAG_STRETCH)
+    }
     return AppElasticTransform(
-        scaleX = baseScale + dragScale * abs(cos(angle) * dragX) *
-            (if (normalizeToShortSide) 1f else (width / height).coerceAtMost(1f)),
-        scaleY = baseScale + dragScale * abs(sin(angle) * dragY) *
-            (if (normalizeToShortSide) 1f else (height / width).coerceAtMost(1f)),
-        translation = if (normalizeToShortSide) Offset(
+        scaleX = baseScale + stretchX,
+        scaleY = baseScale + stretchY,
+        translation = Offset(
             translation.x.coerceIn(-translationLimit, translationLimit),
             translation.y.coerceIn(-translationLimit, translationLimit),
-        ) else translation,
+        ),
         baseScale = baseScale,
     )
 }

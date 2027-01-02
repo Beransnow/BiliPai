@@ -213,6 +213,8 @@ object CrashReporter {
         isEnabled = enabled
         if (!enabled) {
             nonFatalRateLimiter.clear()
+            lastCustomKeyValues.clear()
+            lastAppForegroundState = null
             try {
                 crashlyticsOrNull?.setCrashlyticsCollectionEnabled(false)
                 Logger.d(TAG, " Crashlytics collection disabled")

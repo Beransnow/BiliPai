@@ -12,14 +12,19 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,9 +34,25 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
 import top.yukonga.miuix.kmp.basic.PullToRefresh as MiuixPullToRefresh
 import top.yukonga.miuix.kmp.basic.RefreshState
 import top.yukonga.miuix.kmp.basic.rememberPullToRefreshState as rememberMiuixPullToRefreshState
+
+@Immutable
+data class PullToRefreshInteractionSnapshot(
+    val isRefreshing: Boolean = false,
+    val isPullActive: Boolean = false,
+) {
+    val isActive: Boolean get() = isRefreshing || isPullActive
+}
+
+/**
+ * Optional ancestor registrar that observes live pull/refresh interaction state
+ * synchronously across both Material 3 and Miuix refresh containers.
+ */
+val LocalPullToRefreshInteractionRegistrar =
+    staticCompositionLocalOf<((() -> PullToRefreshInteractionSnapshot) -> () -> Unit)?> { null }
 
 /**
  * @param indicatorTopInset Distance from this box's top to where the indicator
@@ -63,6 +84,8 @@ fun AdaptivePullToRefreshBox(
     },
     /** Miuix 加载期间让列表继续滚动；完成后直接恢复下拉，不播放原生阻塞式完成动画。 */
     allowContentScrollWhileRefreshing: Boolean = false,
+    /** 下拉越过触发阈值尚未松手时通知上层提前预刷（true=预刷，false=拖回取消）；仅在需要提前预刷的页面传入。 */
+    onEarlyRefreshIntentChange: ((Boolean) -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     // 保留在 Pager/导航栈中的列表不能让不可见的刷新指示器继续提交帧。
@@ -71,6 +94,8 @@ fun AdaptivePullToRefreshBox(
         respectComponentMotion = false,
         respectSystemReduceMotion = false,
     )
+    val currentIsRefreshing by rememberUpdatedState(isRefreshing)
+    val interactionRegistrar = LocalPullToRefreshInteractionRegistrar.current
     val reduceMotion = LocalSystemReduceMotion.current
     val contentHaptic = LocalHapticFeedback.current
     val refreshHaptic = rememberAppHapticFeedback(AppHapticScene.REFRESH)
@@ -112,6 +137,20 @@ fun AdaptivePullToRefreshBox(
                     // otherwise a cancelled Pulling/RefreshComplete session can consume later
                     // comment drags. movableContent below still preserves the list and its offset.
                     val miuixState = rememberMiuixPullToRefreshState()
+                    DisposableEffect(interactionRegistrar, miuixState) {
+                        val unregister = interactionRegistrar?.invoke {
+                            PullToRefreshInteractionSnapshot(
+                                isRefreshing = currentIsRefreshing ||
+                                    miuixState.refreshState == RefreshState.Refreshing ||
+                                    miuixState.refreshState == RefreshState.RefreshComplete,
+                                isPullActive = isMiuixPullToRefreshPullActive(
+                                    dragOffset = miuixState.dragOffset,
+                                    refreshState = miuixState.refreshState,
+                                ),
+                            )
+                        }
+                        onDispose { unregister?.invoke() }
+                    }
                     val reboundGuard = remember(miuixState) {
                         MiuixPullReboundGuard(
                             currentRefreshState = { miuixState.refreshState },
@@ -154,6 +193,35 @@ fun AdaptivePullToRefreshBox(
                         }
                         reboundGuard.confirmSpringStarted()
                     }
+                    val latestIsRefreshing by rememberUpdatedState(isRefreshing)
+                    val latestEarlyRefreshIntent by rememberUpdatedState(onEarlyRefreshIntentChange)
+                    LaunchedEffect(miuixState, onEarlyRefreshIntentChange != null) {
+                        if (onEarlyRefreshIntentChange == null) return@LaunchedEffect
+                        var armed = false
+                        try {
+                            snapshotFlow { miuixState.refreshState to latestIsRefreshing }
+                                .distinctUntilChanged()
+                                .collect { (refreshState, refreshing) ->
+                                    if (refreshing) {
+                                        armed = false
+                                    } else when (refreshState) {
+                                        RefreshState.ThresholdReached -> if (!armed) {
+                                            armed = true
+                                            latestEarlyRefreshIntent?.invoke(true)
+                                        }
+                                        RefreshState.Idle -> if (armed) {
+                                            armed = false
+                                            latestEarlyRefreshIntent?.invoke(false)
+                                        }
+                                        else -> Unit
+                                    }
+                                }
+                        } finally {
+                            if (armed && !latestIsRefreshing) {
+                                latestEarlyRefreshIntent?.invoke(false)
+                            }
+                        }
+                    }
                     val miuixWheelReleaseModifier = rememberPullToRefreshMouseWheelReleaseModifier(
                         enabled = enabled,
                         isRefreshing = isRefreshing,
@@ -190,6 +258,15 @@ fun AdaptivePullToRefreshBox(
                         )
                     }
                 } else {
+                    DisposableEffect(interactionRegistrar) {
+                        val unregister = interactionRegistrar?.invoke {
+                            PullToRefreshInteractionSnapshot(
+                                isRefreshing = currentIsRefreshing,
+                                isPullActive = false,
+                            )
+                        }
+                        onDispose { unregister?.invoke() }
+                    }
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = contentAlignment) {
                         stableContent(contentAlignment, content)
                         // 非阻塞刷新或减少动态效果时，静态提示与列表分开，避免保留旋转任务。
@@ -216,6 +293,19 @@ fun AdaptivePullToRefreshBox(
             }
         }
         PresetPrimitiveRenderer.MATERIAL3 -> {
+            DisposableEffect(interactionRegistrar, state) {
+                val unregister = interactionRegistrar?.invoke {
+                    PullToRefreshInteractionSnapshot(
+                        isRefreshing = currentIsRefreshing,
+                        isPullActive = isMaterialPullToRefreshPullActive(
+                            isRefreshing = currentIsRefreshing,
+                            distanceFraction = state.distanceFraction,
+                            isAnimating = state.isAnimating,
+                        ),
+                    )
+                }
+                onDispose { unregister?.invoke() }
+            }
             CompositionLocalProvider(LocalHapticFeedback provides refreshHaptic) {
                 ComfortablePullToRefreshBox(
                     isRefreshing = isRefreshing,

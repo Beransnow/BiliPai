@@ -27,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -54,6 +55,50 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.blur.Backdrop
 import kotlin.math.roundToInt
+
+internal data class BackToTopDragBoundsPx(
+    val minX: Float,
+    val maxX: Float,
+    val minY: Float,
+    val maxY: Float,
+)
+
+/**
+ * 限制回顶按钮的可拖拽范围，在视口与 `layerBackdrop` 录制边界内预留折射/模糊采样余量，
+ * 避免贴边拖拽时把容器外透明区域卷入液态玻璃边缘。
+ */
+internal fun resolveBackToTopDragBoundsPx(
+    screenWidthPx: Float,
+    screenHeightPx: Float,
+    density: Float,
+): BackToTopDragBoundsPx {
+    val safeDensity = density.coerceAtLeast(0.5f)
+    val minX = -(screenWidthPx - 80f * safeDensity).coerceAtLeast(0f)
+    val maxX = 4f * safeDensity
+    val minY = -(screenHeightPx * 0.72f).coerceAtLeast(0f)
+    val maxY = 16f * safeDensity
+    return BackToTopDragBoundsPx(
+        minX = minX,
+        maxX = maxX,
+        minY = minY,
+        maxY = maxY,
+    )
+}
+
+/**
+ * 将长按拖拽放大与弹性形变合并到同一个 `drawBackdrop(layerBlock)` 中，
+ * 使逆变换在采样背景前同步抵消 `dragScale`，消除玻璃内背景放大错位。
+ */
+internal fun GraphicsLayerScope.applyBackToTopBackdropTransform(
+    elasticLayerBlock: GraphicsLayerScope.() -> Unit,
+    dragScale: Float,
+    dragAlpha: Float,
+) {
+    elasticLayerBlock()
+    scaleX *= dragScale
+    scaleY *= dragScale
+    alpha = dragAlpha
+}
 
 /**
  * App-level back-to-top button with real backdrop glass, long-press drag positioning,
@@ -122,10 +167,15 @@ fun AppLiquidGlassBackToTopButton(
 
     val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
-    val minOffsetX = -(screenWidthPx - with(density) { 72.dp.toPx() })
-    val maxOffsetX = with(density) { 12.dp.toPx() }
-    val minOffsetY = -(screenHeightPx * 0.72f)
-    val maxOffsetY = with(density) { 24.dp.toPx() }
+    val dragBounds = resolveBackToTopDragBoundsPx(
+        screenWidthPx = screenWidthPx,
+        screenHeightPx = screenHeightPx,
+        density = density.density,
+    )
+    val minOffsetX = dragBounds.minX
+    val maxOffsetX = dragBounds.maxX
+    val minOffsetY = dragBounds.minY
+    val maxOffsetY = dragBounds.maxY
 
     val dragScaleState = animateFloatAsState(
         targetValue = if (isDragging) 1.15f else 1.0f,
@@ -140,6 +190,17 @@ fun AppLiquidGlassBackToTopButton(
         targetValue = if (isDragging) 0.88f else 1.0f,
         label = "back_to_top_drag_alpha",
     )
+
+    val combinedBackdropLayerBlock = remember(elasticState, dragScaleState, dragAlphaState) {
+        val block: GraphicsLayerScope.() -> Unit = {
+            applyBackToTopBackdropTransform(
+                elasticLayerBlock = elasticState.layerBlock,
+                dragScale = dragScaleState.value,
+                dragAlpha = dragAlphaState.value,
+            )
+        }
+        block
+    }
 
     AnimatedVisibility(
         visible = visible,
@@ -173,12 +234,18 @@ fun AppLiquidGlassBackToTopButton(
                         y = dragOffsetPx.y.roundToInt(),
                     )
                 }
-                .graphicsLayer {
-                    val scale = dragScaleState.value
-                    scaleX = scale
-                    scaleY = scale
-                    alpha = dragAlphaState.value
-                }
+                .then(
+                    if (glassMotion) {
+                        Modifier
+                    } else {
+                        Modifier.graphicsLayer {
+                            val scale = dragScaleState.value
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = dragAlphaState.value
+                        }
+                    }
+                )
                 .size(48.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -196,7 +263,7 @@ fun AppLiquidGlassBackToTopButton(
                         if (glassActive && backdrop != null) {
                             Modifier.biliPaiFloatingDockShell(
                                 backdrop = backdrop,
-                                interactionLayerBlock = elasticState.layerBlock,
+                                interactionLayerBlock = combinedBackdropLayerBlock,
                                 interactionState = elasticState,
                                 containerColor = dockColor,
                                 pressProgress = if (isDragging) 0.15f else 0f,

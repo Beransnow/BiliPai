@@ -6,7 +6,10 @@ private const val APP_FEED_PATH = "/x/v2/feed/index"
 /** 使用 HD 签名的手机推荐请求标识。 */
 const val HD_SIGNED_HOME_FEED_MOBI_APP = "android_hd"
 
-/** 仅给对应的首页推荐请求注入这套客户端与账号请求头。 */
+/** 使用标准 Android 客户端签名的手机推荐请求标识。 */
+const val PHONE_SIGNED_HOME_FEED_MOBI_APP = "android"
+
+/** 仅给对应的 HD 首页推荐请求注入这套客户端与账号请求头。 */
 fun isHdSignedHomeFeedRequest(
     host: String,
     encodedPath: String,
@@ -15,4 +18,15 @@ fun isHdSignedHomeFeedRequest(
     return host == APP_FEED_HOST &&
         encodedPath == APP_FEED_PATH &&
         mobiApp == HD_SIGNED_HOME_FEED_MOBI_APP
+}
+
+/** 匹配非 HD 手机端（mobi_app=android）的首页推荐请求，用于补齐官方 App 请求头。 */
+fun isPhoneSignedHomeFeedRequest(
+    host: String,
+    encodedPath: String,
+    mobiApp: String?
+): Boolean {
+    return host == APP_FEED_HOST &&
+        encodedPath == APP_FEED_PATH &&
+        mobiApp == PHONE_SIGNED_HOME_FEED_MOBI_APP
 }

@@ -691,7 +691,7 @@ internal fun resolveMiuixIconForMaterial(materialIcon: ImageVector): ImageVector
         "Person", "PersonOutline" -> MiuixIcons.Symbol.MiuixContacts
         "AccountCircle" -> MiuixIcons.Symbol.MiuixContactsCircle
         "Favorite" -> MiuixIcons.Symbol.MiuixFavoritesFill
-        "FavoriteBorder" -> MiuixIcons.Symbol.MiuixFavorites
+        "FavoriteBorder", "StarBorder", "StarOutline" -> MiuixIcons.Symbol.MiuixFavorites
         "PushPin" -> MiuixIcons.Symbol.MiuixPin
         "QrCodeScanner" -> MiuixIcons.Symbol.MiuixScan
         "Translate" -> MiuixIcons.Symbol.MiuixTranslate

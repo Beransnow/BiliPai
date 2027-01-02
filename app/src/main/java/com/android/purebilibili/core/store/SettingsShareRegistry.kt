@@ -1105,12 +1105,14 @@ internal object SettingsShareRegistry {
                     val resolved = decodeFeedSources(preferences[KEY_FEED_SOURCES])
                     preferences[KEY_FEED_SOURCES] = encodeFeedSources(resolved)
                     preferences[KEY_FEED_API_TYPE] = deriveLegacyFeedApiType(resolved).value
+                    preferences[KEY_FEED_OFFICIAL_DEFAULT_VERSION] = FEED_OFFICIAL_DEFAULT_VERSION
                 }
                 KEY_FEED_API_TYPE.name in appliedKeys -> {
-                    val legacy = FeedApiType.fromValue(preferences[KEY_FEED_API_TYPE] ?: FeedApiType.WEB.value)
+                    val legacy = FeedApiType.fromValue(preferences[KEY_FEED_API_TYPE] ?: DEFAULT_FEED_API_TYPE.value)
                     val resolved = resolveFeedSourcesFromLegacyType(legacy)
                     preferences[KEY_FEED_SOURCES] = encodeFeedSources(resolved)
                     preferences[KEY_FEED_API_TYPE] = deriveLegacyFeedApiType(resolved).value
+                    preferences[KEY_FEED_OFFICIAL_DEFAULT_VERSION] = FEED_OFFICIAL_DEFAULT_VERSION
                 }
             }
         }
@@ -1270,13 +1272,21 @@ internal object SettingsShareRegistry {
             KEY_HOME_REFRESH_COUNT.name in appliedKeys
         ) {
             val legacy = preferences[KEY_FEED_API_TYPE]?.let(FeedApiType::fromValue)
-            val resolvedSources = decodeFeedSources(preferences[KEY_FEED_SOURCES], legacy)
+            val migratedVersion = preferences[KEY_FEED_OFFICIAL_DEFAULT_VERSION] ?: 0
+            val resolvedSources = resolveFeedSourcesWithOfficialDefaultMigration(
+                raw = preferences[KEY_FEED_SOURCES],
+                legacyType = legacy,
+                migratedVersion = migratedVersion,
+            )
             val encodedSources = encodeFeedSources(resolvedSources)
             val derivedLegacy = deriveLegacyFeedApiType(resolvedSources)
             context.getSharedPreferences("feed_api", Context.MODE_PRIVATE).edit().apply {
                 if (appliedKeys == null || KEY_FEED_SOURCES.name in appliedKeys || KEY_FEED_API_TYPE.name in appliedKeys) {
                     putString("sources", encodedSources)
                     putInt("type", derivedLegacy.value)
+                    if (migratedVersion >= FEED_OFFICIAL_DEFAULT_VERSION) {
+                        putInt(FEED_API_PREFS_OFFICIAL_DEFAULT_VERSION_KEY, migratedVersion)
+                    }
                 }
                 imported(KEY_HOME_REFRESH_COUNT, DEFAULT_HOME_REFRESH_COUNT)?.let {
                     putInt("home_refresh_count", normalizeHomeRefreshCount(it))

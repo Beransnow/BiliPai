@@ -420,4 +420,72 @@ class LoggerPersistencePolicyTest {
             )
         )
     }
+
+    @Test
+    fun redactsCaseInsensitiveCookiesAndAdditionalCsrfTokens() {
+        val sanitized = sanitizeLogMessage(
+            "sessdata=abc123 BILI_JCT=xyz789 buvid_fp=fp999 refresh_csrf=rc111 csrf_token=ct222"
+        )
+
+        assertFalse(sanitized.contains("abc123"))
+        assertFalse(sanitized.contains("xyz789"))
+        assertFalse(sanitized.contains("fp999"))
+        assertFalse(sanitized.contains("rc111"))
+        assertFalse(sanitized.contains("ct222"))
+        assertTrue(sanitized.contains("SESSDATA=***"))
+        assertTrue(sanitized.contains("bili_jct=***"))
+        assertTrue(sanitized.contains("buvid_fp=***"))
+        assertTrue(sanitized.contains("refresh_csrf=***"))
+        assertTrue(sanitized.contains("csrf_token=***"))
+    }
+
+    @Test
+    fun diagnosticShareBodyAccuratelyDescribesAttachments() {
+        assertEquals(
+            "请查看附件中的 BiliPai 诊断日志",
+            resolveDiagnosticShareBody(hasRawTrace = false, profilingCount = 0)
+        )
+        assertTrue(
+            resolveDiagnosticShareBody(hasRawTrace = true, profilingCount = 0).contains(".pb")
+        )
+        assertTrue(
+            resolveDiagnosticShareBody(hasRawTrace = false, profilingCount = 2).contains("性能诊断")
+        )
+        val both = resolveDiagnosticShareBody(hasRawTrace = true, profilingCount = 1)
+        assertTrue(both.contains(".pb") && both.contains("性能诊断"))
+    }
+
+    @Test
+    fun diagnosticLogSummaryMarksClearableWhenAnyLocalArtifactExists() {
+        assertFalse(
+            DiagnosticLogSummary(
+                hasCrashSnapshot = false,
+                hasRawCrashTrace = false,
+                privateArtifactBytes = 0L,
+                enhancedLoggingEnabled = false,
+                profilingArtifactCount = 0,
+                inMemoryLogCount = 0,
+            ).hasClearableLocalLogs
+        )
+        assertTrue(
+            DiagnosticLogSummary(
+                hasCrashSnapshot = true,
+                hasRawCrashTrace = false,
+                privateArtifactBytes = 0L,
+                enhancedLoggingEnabled = false,
+                profilingArtifactCount = 0,
+                inMemoryLogCount = 0,
+            ).hasClearableLocalLogs
+        )
+        assertTrue(
+            DiagnosticLogSummary(
+                hasCrashSnapshot = false,
+                hasRawCrashTrace = false,
+                privateArtifactBytes = 512L,
+                enhancedLoggingEnabled = false,
+                profilingArtifactCount = 0,
+                inMemoryLogCount = 0,
+            ).hasClearableLocalLogs
+        )
+    }
 }

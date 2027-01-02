@@ -22,4 +22,17 @@ class AppNotificationChannelsTest {
         assertFalse(channel.showBadge)
         assertTrue(channel.silent)
     }
+
+    @Test
+    fun downloadAndLiveUpdateChannelsResolveByIdForOnDemandCreation() {
+        val download = resolveAppNotificationChannelSpec(DOWNLOAD_NOTIFICATION_CHANNEL_ID)
+        val liveUpdate = resolveAppNotificationChannelSpec(LIVE_UPDATE_NOTIFICATION_CHANNEL_ID)
+        val liveReserve = resolveAppNotificationChannelSpec(LIVE_RESERVE_NOTIFICATION_CHANNEL_ID)
+
+        assertEquals(DOWNLOAD_NOTIFICATION_CHANNEL_ID, download?.id)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, download?.importance)
+        assertEquals(LIVE_UPDATE_NOTIFICATION_CHANNEL_ID, liveUpdate?.id)
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, liveUpdate?.importance)
+        assertEquals(LIVE_RESERVE_NOTIFICATION_CHANNEL_ID, liveReserve?.id)
+    }
 }

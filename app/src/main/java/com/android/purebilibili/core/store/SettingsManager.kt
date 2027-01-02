@@ -5143,6 +5143,9 @@ object SettingsManager {
     
     internal val KEY_FEED_API_TYPE = intPreferencesKey("feed_api_type")
     internal val KEY_FEED_SOURCES = stringPreferencesKey("feed_sources")
+    internal val KEY_FEED_OFFICIAL_DEFAULT_VERSION = intPreferencesKey("feed_official_default_version")
+    internal const val FEED_OFFICIAL_DEFAULT_VERSION = 1
+    internal const val FEED_API_PREFS_OFFICIAL_DEFAULT_VERSION_KEY = "official_default_version"
     internal val KEY_INCREMENTAL_TIMELINE_REFRESH = booleanPreferencesKey("incremental_timeline_refresh")
     internal val KEY_HOME_REFRESH_COUNT = intPreferencesKey("home_refresh_count")
     
@@ -5169,7 +5172,7 @@ object SettingsManager {
         }?.let { localizedString(it, defaultDescription) } ?: defaultDescription
 
     companion object {
-            fun fromValue(value: Int): FeedApiType = entries.find { it.value == value } ?: WEB
+            fun fromValue(value: Int): FeedApiType = entries.find { it.value == value } ?: DEFAULT_FEED_API_TYPE
         }
     }
 
@@ -5205,6 +5208,9 @@ object SettingsManager {
         }
     }
 
+    internal val DEFAULT_FEED_API_TYPE: FeedApiType = FeedApiType.MOBILE
+    internal val DEFAULT_FEED_SOURCES: List<FeedSource> = listOf(FeedSource.MOBILE)
+
     internal fun resolveFeedSourcesFromLegacyType(legacyType: FeedApiType): List<FeedSource> = when (legacyType) {
         FeedApiType.WEB -> listOf(FeedSource.WEB)
         FeedApiType.MOBILE -> listOf(FeedSource.MOBILE)
@@ -5213,7 +5219,7 @@ object SettingsManager {
 
     internal fun normalizeFeedSources(sources: List<FeedSource>): List<FeedSource> {
         val distinct = sources.distinct()
-        return if (distinct.isNotEmpty()) distinct else listOf(FeedSource.WEB)
+        return if (distinct.isNotEmpty()) distinct else DEFAULT_FEED_SOURCES
     }
 
     internal fun encodeFeedSources(sources: List<FeedSource>): String =
@@ -5226,7 +5232,16 @@ object SettingsManager {
             ?.distinct()
             .orEmpty()
         if (parsed.isNotEmpty()) return parsed
-        return legacyType?.let(::resolveFeedSourcesFromLegacyType) ?: listOf(FeedSource.WEB)
+        return legacyType?.let(::resolveFeedSourcesFromLegacyType) ?: DEFAULT_FEED_SOURCES
+    }
+
+    internal fun resolveFeedSourcesWithOfficialDefaultMigration(
+        raw: String?,
+        legacyType: FeedApiType?,
+        migratedVersion: Int,
+    ): List<FeedSource> {
+        if (migratedVersion < FEED_OFFICIAL_DEFAULT_VERSION) return DEFAULT_FEED_SOURCES
+        return decodeFeedSources(raw, legacyType)
     }
 
     internal fun deriveLegacyFeedApiType(sources: List<FeedSource>): FeedApiType {
@@ -5238,10 +5253,35 @@ object SettingsManager {
         }
     }
 
+    /**
+     * 启动时一次性强制将默认推流方式迁移覆盖为官方手机端推荐流；
+     * 迁移版本落盘后，用户后续在设置页手动修改或导入配置将正常保留。
+     */
+    suspend fun ensureOfficialDefaultFeedSources(context: Context) {
+        val currentVersion = context.settingsDataStore.data.first()[KEY_FEED_OFFICIAL_DEFAULT_VERSION] ?: 0
+        if (currentVersion >= FEED_OFFICIAL_DEFAULT_VERSION) return
+        val encoded = encodeFeedSources(DEFAULT_FEED_SOURCES)
+        val legacy = deriveLegacyFeedApiType(DEFAULT_FEED_SOURCES)
+        context.settingsDataStore.edit { preferences ->
+            if ((preferences[KEY_FEED_OFFICIAL_DEFAULT_VERSION] ?: 0) < FEED_OFFICIAL_DEFAULT_VERSION) {
+                preferences[KEY_FEED_SOURCES] = encoded
+                preferences[KEY_FEED_API_TYPE] = legacy.value
+                preferences[KEY_FEED_OFFICIAL_DEFAULT_VERSION] = FEED_OFFICIAL_DEFAULT_VERSION
+            }
+        }
+        context.getSharedPreferences("feed_api", Context.MODE_PRIVATE)
+            .edit()
+            .putString("sources", encoded)
+            .putInt("type", legacy.value)
+            .putInt(FEED_API_PREFS_OFFICIAL_DEFAULT_VERSION_KEY, FEED_OFFICIAL_DEFAULT_VERSION)
+            .apply()
+    }
+
     fun getFeedSources(context: Context): Flow<List<FeedSource>> = context.settingsDataStore.data
         .map { preferences ->
             val legacy = preferences[KEY_FEED_API_TYPE]?.let(FeedApiType::fromValue)
-            decodeFeedSources(preferences[KEY_FEED_SOURCES], legacy)
+            val migratedVersion = preferences[KEY_FEED_OFFICIAL_DEFAULT_VERSION] ?: 0
+            resolveFeedSourcesWithOfficialDefaultMigration(preferences[KEY_FEED_SOURCES], legacy, migratedVersion)
         }.distinctUntilChanged()
 
     suspend fun setFeedSources(context: Context, sources: List<FeedSource>) {
@@ -5251,19 +5291,26 @@ object SettingsManager {
         context.settingsDataStore.edit { preferences ->
             preferences[KEY_FEED_SOURCES] = encoded
             preferences[KEY_FEED_API_TYPE] = legacy.value
+            preferences[KEY_FEED_OFFICIAL_DEFAULT_VERSION] = FEED_OFFICIAL_DEFAULT_VERSION
         }
         context.getSharedPreferences("feed_api", Context.MODE_PRIVATE)
             .edit()
             .putString("sources", encoded)
             .putInt("type", legacy.value)
+            .putInt(FEED_API_PREFS_OFFICIAL_DEFAULT_VERSION_KEY, FEED_OFFICIAL_DEFAULT_VERSION)
             .apply()
     }
 
     fun getFeedSourcesSync(context: Context): List<FeedSource> {
         val prefs = context.getSharedPreferences("feed_api", Context.MODE_PRIVATE)
+        val migratedVersion = prefs.getInt(FEED_API_PREFS_OFFICIAL_DEFAULT_VERSION_KEY, 0)
         val raw = prefs.getString("sources", null)
-        val legacyValue = if (prefs.contains("type")) prefs.getInt("type", FeedApiType.WEB.value) else null
-        return decodeFeedSources(raw, legacyValue?.let(FeedApiType::fromValue))
+        val legacyValue = if (prefs.contains("type")) prefs.getInt("type", DEFAULT_FEED_API_TYPE.value) else null
+        return resolveFeedSourcesWithOfficialDefaultMigration(
+            raw = raw,
+            legacyType = legacyValue?.let(FeedApiType::fromValue),
+            migratedVersion = migratedVersion,
+        )
     }
     
     // --- 推荐流类型设置（兼容旧调用方） ---
@@ -7779,14 +7826,14 @@ object SettingsManager {
             .getBoolean("enabled", false)  // 默认关闭
     }
 
-    // --- 点赞底部提示横条开关（默认关闭，仅失败时提醒；开启后点赞/取消点赞成功时显示提示横条）---
+    // --- 点赞反馈胶囊开关（默认开启，点赞/取消点赞时展示顶部状态胶囊；关闭后仅失败时提醒）---
     private val KEY_LIKE_FEEDBACK_BANNER_ENABLED = booleanPreferencesKey("like_feedback_banner_enabled")
     @Volatile
     private var likeFeedbackBannerEnabledCache: Boolean? = null
 
     fun getLikeFeedbackBannerEnabled(context: Context): Flow<Boolean> = context.settingsDataStore.data
         .map { preferences ->
-            val enabled = preferences[KEY_LIKE_FEEDBACK_BANNER_ENABLED] ?: false
+            val enabled = preferences[KEY_LIKE_FEEDBACK_BANNER_ENABLED] ?: true
             likeFeedbackBannerEnabledCache = enabled
             enabled
         }
@@ -7802,7 +7849,7 @@ object SettingsManager {
     fun isLikeFeedbackBannerEnabledSync(context: Context): Boolean {
         likeFeedbackBannerEnabledCache?.let { return it }
         return context.getSharedPreferences("like_feedback_banner", Context.MODE_PRIVATE)
-            .getBoolean("enabled", false)
+            .getBoolean("enabled", true)
             .also { likeFeedbackBannerEnabledCache = it }
     }
     

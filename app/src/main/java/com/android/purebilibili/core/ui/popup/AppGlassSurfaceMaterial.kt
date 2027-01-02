@@ -165,3 +165,12 @@ internal fun Modifier.gestureGlassPopupSurface(
         onDrawSurface = { drawRect(surface) },
     ).border(0.7.dp, (if (darkTheme) Color.White else Color.Black).copy(alpha = 0.16f), contour)
 }
+
+internal val BiliPaiStatusPillGlassSurfaceProvider =
+    com.android.purebilibili.core.ui.AppStatusPillGlassSurfaceProvider { backdrop, shape, darkTheme ->
+        Modifier.gestureGlassPopupSurface(
+            backdrop = backdrop,
+            shape = shape,
+            darkTheme = darkTheme,
+        )
+    }

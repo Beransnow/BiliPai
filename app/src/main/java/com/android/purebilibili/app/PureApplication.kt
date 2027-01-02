@@ -104,6 +104,7 @@ class PureApplication :
             "diagnostic_logging",
             "user_agreement",
             "player_settings_cache",
+            "hw_decode_cache",
             "app_prefs",
             "theme_cache",
         )
@@ -556,6 +557,7 @@ class PureApplication :
             SettingsShareService(this@PureApplication)
                 .applyBundledDefaultIfNeeded()
             SettingsManager.ensureHomeVisualDefaults(this@PureApplication)
+            SettingsManager.ensureOfficialDefaultFeedSources(this@PureApplication)
         }
         startupOrchestrator.runImmediate(::runStartupTask)
         startupOrchestrator.scheduleDeferred(::runStartupTask)
@@ -664,12 +666,23 @@ class PureApplication :
         }
     }
 
-    private fun initTelemetryNow() {
-        if (!UserAgreementStore.isAccepted(this)) return
-        if (!telemetryInitialized.compareAndSet(false, true)) return
+    private fun initTelemetryNow(
+        overrideCrashTrackingEnabled: Boolean? = null,
+        overrideAnalyticsEnabled: Boolean? = null,
+    ): Boolean {
+        if (!UserAgreementStore.isAccepted(this)) return false
+        if (!telemetryInitialized.compareAndSet(false, true)) return false
         AppScope.mainScope.launch {
             val preferences = try {
-                SettingsManager.readTelemetryPreferences(this@PureApplication)
+                val stored = SettingsManager.readTelemetryPreferences(this@PureApplication)
+                if (overrideCrashTrackingEnabled != null || overrideAnalyticsEnabled != null) {
+                    stored.copy(
+                        crashTrackingEnabled = overrideCrashTrackingEnabled ?: stored.crashTrackingEnabled,
+                        analyticsEnabled = overrideAnalyticsEnabled ?: stored.analyticsEnabled,
+                    )
+                } else {
+                    stored
+                }
             } catch (error: java.io.IOException) {
                 Logger.e("PureApplication", "Unable to read telemetry preferences", error)
                 return@launch
@@ -687,19 +700,33 @@ class PureApplication :
             initAnalytics(preferences)
             attachTelemetryListener()
         }
+        return true
     }
 
     fun onUserAgreementAccepted(
         crashTrackingEnabled: Boolean,
         analyticsEnabled: Boolean,
     ) {
-        initTelemetryNow()
-        CrashReporter.setEnabled(crashTrackingEnabled)
-        com.android.purebilibili.core.performance.Android17Diagnostics.updateEnabled(
-            this,
-            crashTrackingEnabled,
-        )
-        AnalyticsHelper.setEnabled(analyticsEnabled)
+        if (initTelemetryNow(
+                overrideCrashTrackingEnabled = crashTrackingEnabled,
+                overrideAnalyticsEnabled = analyticsEnabled,
+            )
+        ) {
+            return
+        }
+        AppScope.mainScope.launch {
+            if (crashTrackingEnabled || analyticsEnabled) {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    com.android.purebilibili.core.util.FirebaseRuntime.ensureInitialized(this@PureApplication)
+                }
+            }
+            CrashReporter.setEnabled(crashTrackingEnabled)
+            com.android.purebilibili.core.performance.Android17Diagnostics.updateEnabled(
+                this@PureApplication,
+                crashTrackingEnabled,
+            )
+            AnalyticsHelper.setEnabled(analyticsEnabled)
+        }
     }
 
     private fun initPluginStackNow() {

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.PictureInPictureParams
 import android.os.Build
 import android.util.Rational
+import kotlin.math.roundToInt
 
 /**
  * Android Picture-in-Picture (PiP) allows aspect ratios between 1:2.39 (inclusive) and 2.39:1 (inclusive).
@@ -33,18 +34,29 @@ internal tailrec fun greatestCommonDivisor(a: Int, b: Int): Int {
  * Resolves a safe aspect ratio for PictureInPictureParams.
  * Guarantees that the resulting aspect ratio is strictly within Android's required [1/2.39, 2.39] bounds.
  */
-internal fun resolveSafePipRational(videoWidth: Int, videoHeight: Int): PipRational {
+internal fun resolveSafePipRational(
+    videoWidth: Int,
+    videoHeight: Int,
+    pixelWidthHeightRatio: Float = 1f,
+    fallbackPortrait: Boolean = false,
+): PipRational {
     if (videoWidth <= 0 || videoHeight <= 0) {
-        return PipRational(16, 9)
+        return if (fallbackPortrait) PipRational(9, 16) else PipRational(16, 9)
     }
 
-    val ratio = videoWidth.toFloat() / videoHeight.toFloat()
+    val effectiveWidth = if (pixelWidthHeightRatio.isFinite() && pixelWidthHeightRatio > 0f && pixelWidthHeightRatio != 1f) {
+        (videoWidth * pixelWidthHeightRatio).roundToInt().coerceAtLeast(1)
+    } else {
+        videoWidth
+    }
+
+    val ratio = effectiveWidth.toFloat() / videoHeight.toFloat()
     return when {
         ratio > PIP_MAX_ASPECT_RATIO -> PipRational(239, 100)
         ratio < PIP_MIN_ASPECT_RATIO -> PipRational(100, 239)
         else -> {
-            val gcd = greatestCommonDivisor(videoWidth, videoHeight)
-            val num = (videoWidth / gcd).coerceIn(1, 10000)
+            val gcd = greatestCommonDivisor(effectiveWidth, videoHeight)
+            val num = (effectiveWidth / gcd).coerceIn(1, 10000)
             val den = (videoHeight / gcd).coerceIn(1, 10000)
             PipRational(num, den)
         }
@@ -54,8 +66,18 @@ internal fun resolveSafePipRational(videoWidth: Int, videoHeight: Int): PipRatio
 /**
  * Convenience helper returning Android framework [Rational].
  */
-internal fun resolveSafeAndroidPipRational(videoWidth: Int, videoHeight: Int): Rational {
-    return resolveSafePipRational(videoWidth, videoHeight).toAndroidRational()
+internal fun resolveSafeAndroidPipRational(
+    videoWidth: Int,
+    videoHeight: Int,
+    pixelWidthHeightRatio: Float = 1f,
+    fallbackPortrait: Boolean = false,
+): Rational {
+    return resolveSafePipRational(
+        videoWidth = videoWidth,
+        videoHeight = videoHeight,
+        pixelWidthHeightRatio = pixelWidthHeightRatio,
+        fallbackPortrait = fallbackPortrait,
+    ).toAndroidRational()
 }
 
 internal fun canUpdateActivityPictureInPictureParams(

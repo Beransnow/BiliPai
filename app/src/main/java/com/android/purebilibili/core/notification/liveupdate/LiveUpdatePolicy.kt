@@ -373,6 +373,41 @@ internal fun formatLiveUpdatePreviewShortText(state: LiveUpdatePreviewState): St
     }
 }
 
+internal data class LiveUpdateProgressStyleSpec(
+    val progress: Int?,
+    val indeterminate: Boolean,
+    val segments: List<LiveUpdateProgressSegment>,
+    val points: List<LiveUpdateProgressPoint>,
+)
+
+internal fun resolveLiveUpdateProgressStyleSpec(
+    progressPercent: Int,
+    indeterminate: Boolean,
+    segments: List<LiveUpdateProgressSegment>,
+    points: List<LiveUpdateProgressPoint>,
+): LiveUpdateProgressStyleSpec {
+    if (indeterminate) {
+        return LiveUpdateProgressStyleSpec(
+            progress = null,
+            indeterminate = true,
+            segments = emptyList(),
+            points = emptyList(),
+        )
+    }
+    val validSegments = segments.filter { it.length > 0 }
+    val maxProgress = validSegments.sumOf { it.length }.takeIf { it > 0 } ?: 100
+    val clampedProgress = progressPercent.coerceIn(0, maxProgress)
+    val clampedPoints = points.map { point ->
+        point.copy(position = point.position.coerceIn(0, maxProgress))
+    }
+    return LiveUpdateProgressStyleSpec(
+        progress = clampedProgress,
+        indeterminate = false,
+        segments = validSegments,
+        points = clampedPoints,
+    )
+}
+
 internal fun resolvePreviewProgressSegments(): Pair<List<LiveUpdateProgressSegment>, List<LiveUpdateProgressPoint>> {
     val segments = listOf(
         LiveUpdateProgressSegment(25, LiveUpdateColors.BILI_BLUE),

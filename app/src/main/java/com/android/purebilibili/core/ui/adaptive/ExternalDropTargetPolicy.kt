@@ -134,14 +134,20 @@ private fun handleExternalDropEvent(
         return true
     }
 
-    // 2. 识别从文件管理器拖入的本地字幕文件：仅当当前窗口存在活跃播放器字幕接收器时才申请临时授权
+    // 2. 识别从文件管理器拖入的本地字幕文件：先检查当前窗口是否存在活跃字幕接收器，避免对无关拖放发起 ContentResolver IPC
     val uri = item.uri ?: return false
-    val mimeType = activity.contentResolver.getType(uri)
-    val displayName = resolveDroppedDisplayName(activity, uri)
-    if (!isSupportedSubtitleDropFileName(displayName, mimeType)) return false
-
     val windowToken = windowDropToken(activity)
     if (!ExternalSubtitleDropBridge.hasHandler(windowToken)) return false
+
+    val quickName = uri.lastPathSegment
+    val quickMatched = isSupportedSubtitleDropFileName(quickName, mimeType = null)
+    val displayName = if (quickMatched) quickName else resolveDroppedDisplayName(activity, uri)
+    val mimeType = if (isSupportedSubtitleDropFileName(displayName, mimeType = null)) {
+        null
+    } else {
+        activity.contentResolver.getType(uri)
+    }
+    if (!isSupportedSubtitleDropFileName(displayName, mimeType)) return false
 
     val dropPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         activity.requestDragAndDropPermissions(event)

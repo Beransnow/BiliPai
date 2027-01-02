@@ -1,7 +1,6 @@
 package com.android.purebilibili.core.notification.liveupdate
 
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -18,6 +17,7 @@ import com.android.purebilibili.R
 import com.android.purebilibili.app.DOWNLOAD_NOTIFICATION_CHANNEL_ID
 import com.android.purebilibili.app.LIVE_RESERVE_NOTIFICATION_CHANNEL_ID
 import com.android.purebilibili.app.LIVE_UPDATE_NOTIFICATION_CHANNEL_ID
+import com.android.purebilibili.app.ensureAppNotificationChannel
 import com.android.purebilibili.navigation.ScreenRoutes
 
 /**
@@ -39,19 +39,7 @@ internal object LiveUpdateNotificationFactory {
     private const val CLIP_COMPLETED_TIMEOUT_MS = 15_000L
 
     fun ensureLiveUpdateChannel(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(LIVE_UPDATE_NOTIFICATION_CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            LIVE_UPDATE_NOTIFICATION_CHANNEL_ID,
-            context.getString(R.string.notification_channel_live_updates_name),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = context.getString(R.string.notification_channel_live_updates_desc)
-            setShowBadge(false)
-            setSound(null, null)
-            enableVibration(false)
-        }
-        manager.createNotificationChannel(channel)
+        ensureAppNotificationChannel(context, LIVE_UPDATE_NOTIFICATION_CHANNEL_ID)
     }
 
     fun canPromoteLiveUpdates(context: Context): Boolean {
@@ -84,11 +72,11 @@ internal object LiveUpdateNotificationFactory {
             preferenceEnabled = featureEnabled,
         )
         val channelId = if (promote) {
-            ensureLiveUpdateChannel(context)
             LIVE_UPDATE_NOTIFICATION_CHANNEL_ID
         } else {
             DOWNLOAD_NOTIFICATION_CHANNEL_ID
         }
+        ensureAppNotificationChannel(context, channelId)
 
         val smallIconRes = when {
             state.completed -> R.drawable.ms_check_circle_outline_24
@@ -242,11 +230,11 @@ internal object LiveUpdateNotificationFactory {
             preferenceEnabled = featureEnabled,
         )
         val channelId = if (promote) {
-            ensureLiveUpdateChannel(context)
             LIVE_UPDATE_NOTIFICATION_CHANNEL_ID
         } else {
             DOWNLOAD_NOTIFICATION_CHANNEL_ID
         }
+        ensureAppNotificationChannel(context, channelId)
         val iconRes = when {
             completed -> R.drawable.ms_check_circle_outline_24
             state.isAudioOnly -> R.drawable.ms_headphones_24
@@ -612,6 +600,7 @@ internal object LiveUpdateNotificationFactory {
             canPostPromoted = canPromoteLiveUpdates(context),
             preferenceEnabled = featureEnabled,
         )
+        ensureAppNotificationChannel(context, LIVE_RESERVE_NOTIFICATION_CHANNEL_ID)
         val builder = NotificationCompat.Builder(context, LIVE_RESERVE_NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(R.drawable.ms_live_tv_24)
             .setContentTitle(context.getString(R.string.w8s_live_reserve_notif_title))
@@ -738,24 +727,25 @@ internal object LiveUpdateNotificationFactory {
         points: List<LiveUpdateProgressPoint>,
         @DrawableRes trackerIconRes: Int?,
     ): NotificationCompat.ProgressStyle {
+        val spec = resolveLiveUpdateProgressStyleSpec(
+            progressPercent = progressPercent,
+            indeterminate = indeterminate,
+            segments = segments,
+            points = points,
+        )
         val style = NotificationCompat.ProgressStyle()
             .setStyledByProgress(styledByProgress)
-            .setProgressIndeterminate(indeterminate)
-        if (!indeterminate) {
-            style.setProgress(progressPercent.coerceIn(0, 100))
+            .setProgressIndeterminate(spec.indeterminate)
+        spec.progress?.let { style.setProgress(it) }
+        spec.segments.forEach { segment ->
+            style.addProgressSegment(
+                NotificationCompat.ProgressStyle.Segment(segment.length)
+                    .setColor(segment.colorArgb),
+            )
         }
-        segments.forEach { segment ->
-            if (segment.length > 0) {
-                style.addProgressSegment(
-                    NotificationCompat.ProgressStyle.Segment(segment.length)
-                        .setColor(segment.colorArgb),
-                )
-            }
-        }
-        points.forEach { point ->
-            val pos = point.position.coerceIn(0, 100)
+        spec.points.forEach { point ->
             style.addProgressPoint(
-                NotificationCompat.ProgressStyle.Point(pos)
+                NotificationCompat.ProgressStyle.Point(point.position)
                     .setColor(point.colorArgb),
             )
         }

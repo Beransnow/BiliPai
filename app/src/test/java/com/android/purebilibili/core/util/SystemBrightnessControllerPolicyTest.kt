@@ -37,4 +37,55 @@ class SystemBrightnessControllerPolicyTest {
         assertEquals(4095, range.max)
         assertEquals(1f, normalizeSystemBrightness(4095, range), 0.001f)
     }
+
+    @Test
+    fun `perceptual curve matches AOSP system slider and round trips accurately`() {
+        // 50% linear backlight maps to ~87% on the Android 9+ perceptual system slider.
+        assertEquals(0.8716f, convertLinearToPerceptualBrightness(0.5f), 0.005f)
+        // 50% on the system slider maps to 1/12 linear backlight, not 0.5 linear.
+        assertEquals(1f / 12f, convertPerceptualToLinearBrightness(0.5f), 0.001f)
+
+        val samples = listOf(0f, 0.05f, 0.1f, 0.25f, 0.5f, 0.75f, 0.9f, 1f)
+        for (slider in samples) {
+            val linear = convertPerceptualToLinearBrightness(slider)
+            val roundTripped = convertLinearToPerceptualBrightness(linear)
+            assertEquals(slider, roundTripped, 0.001f)
+        }
+    }
+
+    @Test
+    fun `slider conversion uses perceptual curve when enabled and stays linear on legacy mode`() {
+        val range = resolveSystemBrightnessRange(configuredMin = 5, configuredMax = 255)
+
+        val perceptualLinear = sliderFractionToLinearBrightness(0.5f, usePerceptualCurve = true)
+        val rawAtHalfSlider = denormalizeSystemBrightness(perceptualLinear, range)
+        assertEquals(26, rawAtHalfSlider)
+        assertEquals(
+            0.5f,
+            linearBrightnessToSliderFraction(
+                normalizeSystemBrightness(rawAtHalfSlider, range),
+                usePerceptualCurve = true,
+            ),
+            0.01f,
+        )
+
+        assertEquals(0.5f, sliderFractionToLinearBrightness(0.5f, usePerceptualCurve = false), 0.001f)
+        assertEquals(0.5f, linearBrightnessToSliderFraction(0.5f, usePerceptualCurve = false), 0.001f)
+    }
+
+    @Test
+    fun `window brightness override is cleared only when system write succeeds`() {
+        assertEquals(
+            true,
+            shouldClearWindowBrightnessOverrideAfterSystemWrite(SystemBrightnessWriteStatus.SUCCESS),
+        )
+        assertEquals(
+            false,
+            shouldClearWindowBrightnessOverrideAfterSystemWrite(SystemBrightnessWriteStatus.PERMISSION_DENIED),
+        )
+        assertEquals(
+            false,
+            shouldClearWindowBrightnessOverrideAfterSystemWrite(SystemBrightnessWriteStatus.WRITE_FAILED),
+        )
+    }
 }

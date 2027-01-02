@@ -927,12 +927,22 @@ data class MobileFeedData(
     val config: MobileFeedConfig? = null,
 )
 
-/** 服务端回显的当前批次封面形态：column 与 small_cover_wh_ratio（1.33=4:3，1.77778=16:9）。 */
+/** 服务端下发的推荐流控制配置（对齐官方 Pegasus Config）。 */
 @Serializable
 data class MobileFeedConfig(
     val column: Int = 0,
     @SerialName("small_cover_wh_ratio")
     val smallCoverWhRatio: Double = 0.0,
+    @SerialName("trigger_loadmore_left_line_num")
+    val triggerLoadMoreLeftLineNum: Int = 0,
+    @SerialName("history_cache_size")
+    val historyCacheSize: Int = 0,
+    @SerialName("feed_top_clean")
+    val feedTopClean: Int = 0,
+    @SerialName("auto_refresh_time_by_active")
+    val autoRefreshTimeByActiveSec: Long = 0L,
+    @SerialName("auto_refresh_time_by_appear")
+    val autoRefreshTimeByAppearSec: Long = 0L,
 )
 
 @Serializable
@@ -963,6 +973,8 @@ data class MobileFeedItem(
     @SerialName("ad_info") val adInfo: kotlinx.serialization.json.JsonElement? = null,
     /** 广告卡标记，官方 App 用 "cm" 表示商业推广。 */
     @SerialName("card_type") val cardType: String = "",
+    /** Banner 卡片携带的 hash，回传给下一次 /x/v2/feed/index 的 banner_hash 避免重复下发。 */
+    val hash: String = "",
     /** 商业化信息，非空通常代表广告或推广内容。 */
     @SerialName("business_info") val businessInfo: kotlinx.serialization.json.JsonElement? = null,
     @SerialName("desc_button") val descButton: MobileFeedDescButton? = null,

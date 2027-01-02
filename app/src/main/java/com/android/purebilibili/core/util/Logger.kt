@@ -15,7 +15,34 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import com.android.purebilibili.core.ui.AppStatusPillBus
+
+internal data class DiagnosticLogSummary(
+    val hasCrashSnapshot: Boolean,
+    val hasRawCrashTrace: Boolean,
+    val privateArtifactBytes: Long,
+    val enhancedLoggingEnabled: Boolean,
+    val profilingArtifactCount: Int,
+    val inMemoryLogCount: Int,
+) {
+    val hasClearableLocalLogs: Boolean
+        get() = privateArtifactBytes > 0L || inMemoryLogCount > 0 || hasCrashSnapshot
+}
+
+internal fun resolveDiagnosticShareBody(
+    hasRawTrace: Boolean,
+    profilingCount: Int,
+): String = when {
+    hasRawTrace && profilingCount > 0 ->
+        "请查看附件中的 BiliPai 诊断日志、原始崩溃回溯（.pb）与性能诊断文件"
+    hasRawTrace ->
+        "请查看附件中的 BiliPai 诊断日志与原始崩溃回溯（.pb）"
+    profilingCount > 0 ->
+        "请查看附件中的 BiliPai 诊断日志与性能诊断文件"
+    else ->
+        "请查看附件中的 BiliPai 诊断日志"
+}
 
 private const val LOG_DIRECTORY_NAME = "logs"
 private const val RUNTIME_LOG_FILE_NAME = "runtime.log"
@@ -274,7 +301,7 @@ internal fun buildDiagnosticExportContent(
         appendLine("系统版本: Android $androidRelease (API $apiLevel)")
         appendLine("系统指纹: $fingerprint")
         appendLine("目标 API: $targetSdkVersion")
-        appendLine("日志模式: 基础诊断(默认保留，上限 64KB) · 增强诊断(${if (enhancedLoggingEnabled) "已开启，上限 256KB" else "未开启"})")
+        appendLine("日志模式: 基础错误与启动诊断(默认保留，上限 64KB) · 详细运行日志(${if (enhancedLoggingEnabled) "已开启，上限 256KB" else "未开启"})")
         if (firstTime != null && lastTime != null) {
             appendLine("日志范围: $firstTime ~ $lastTime")
         }
@@ -515,7 +542,7 @@ object Logger {
         LogCollector.add(
             level = "I",
             tag = "Diagnostics",
-            message = "增强诊断已开启（仅保存在应用私有目录，导出前自动脱敏，滚动上限 256KB）",
+            message = "详细运行日志已开启（仅保存在应用私有目录，导出前自动脱敏，滚动上限 256KB）",
             persistToDisk = true,
         )
         LogCollector.add(
@@ -711,18 +738,21 @@ object Logger {
 
 /** Immutable patterns are shared across logging threads; replacement order stays in sanitizeMessage. */
 private object LogRedactionPatterns {
-    val sessionCookie = Regex("SESSDATA=[^;\\s]+")
-    val csrfCookie = Regex("bili_jct=[^;\\s]+")
-    val userCookie = Regex("DedeUserID=[^;\\s]+")
-    val userCookieChecksum = Regex("DedeUserID__ckMd5=[^;\\s]+")
+    val sessionCookie = Regex("(?i)SESSDATA=[^;\\s]+")
+    val csrfCookie = Regex("(?i)bili_jct=[^;\\s]+")
+    val userCookie = Regex("(?i)DedeUserID=[^;\\s]+")
+    val userCookieChecksum = Regex("(?i)DedeUserID__ckMd5=[^;\\s]+")
     val sidCookie = Regex("sid=[^;\\s]+")
     val buvid3Cookie = Regex("buvid3=[^;\\s]+")
     val buvid4Cookie = Regex("buvid4=[^;\\s]+")
+    val buvidFpCookie = Regex("(?i)buvid_fp=[^;\\s&]+")
     val nutCookie = Regex("b_nut=[^;\\s]+")
     val uuidCookie = Regex("_uuid=[^;\\s]+")
-    val accessToken = Regex("access_token=[^&\\s]+")
-    val refreshToken = Regex("refresh_token=[^&\\s]+")
-    val accessKey = Regex("access_key=[^&\\s]+")
+    val accessToken = Regex("(?i)access_token=[^&\\s]+")
+    val refreshToken = Regex("(?i)refresh_token=[^&\\s]+")
+    val refreshCsrf = Regex("(?i)refresh_csrf=[^&\\s]+")
+    val csrfToken = Regex("(?i)csrf_token=[^&\\s]+")
+    val accessKey = Regex("(?i)access_key=[^&\\s]+")
     val appKey = Regex("appkey=[^&\\s]+")
     val signature = Regex("sign=[^&\\s]+")
     val csrf = Regex("csrf=[^&\\s]+")
@@ -798,6 +828,7 @@ object LogCollector {
     private const val DUPLICATE_SUPPRESS_WINDOW_MS = 250L
     private const val MAX_PERSISTED_LOG_BYTES = 256 * 1024
     private const val MAX_BASIC_LOG_BYTES = 64 * 1024
+    private const val STALE_SHARE_CACHE_MAX_AGE_MS = 10 * 60_000L
     private const val MAX_LOG_MESSAGE_CHARS = 16 * 1024
     private val lock = Any()
     private val buffer = ArrayDeque<LogEntry>(MAX_ENTRIES)
@@ -806,6 +837,7 @@ object LogCollector {
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault())
     private val fileDateFormat = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
     private val diskWriter = Executors.newSingleThreadExecutor()
+    private val isExporting = AtomicBoolean(false)
     private var lastEntryFingerprint: String? = null
     private var lastEntryTimestamp: Long = 0L
     @Volatile
@@ -958,11 +990,14 @@ object LogCollector {
             sanitized = sanitized.replace(LogRedactionPatterns.sidCookie, "sid=***")
             sanitized = sanitized.replace(LogRedactionPatterns.buvid3Cookie, "buvid3=***")
             sanitized = sanitized.replace(LogRedactionPatterns.buvid4Cookie, "buvid4=***")
+            sanitized = sanitized.replace(LogRedactionPatterns.buvidFpCookie, "buvid_fp=***")
             sanitized = sanitized.replace(LogRedactionPatterns.nutCookie, "b_nut=***")
             sanitized = sanitized.replace(LogRedactionPatterns.uuidCookie, "_uuid=***")
 
             sanitized = sanitized.replace(LogRedactionPatterns.accessToken, "access_token=***")
             sanitized = sanitized.replace(LogRedactionPatterns.refreshToken, "refresh_token=***")
+            sanitized = sanitized.replace(LogRedactionPatterns.refreshCsrf, "refresh_csrf=***")
+            sanitized = sanitized.replace(LogRedactionPatterns.csrfToken, "csrf_token=***")
             sanitized = sanitized.replace(LogRedactionPatterns.accessKey, "access_key=***")
             sanitized = sanitized.replace(LogRedactionPatterns.appKey, "appkey=***")
             sanitized = sanitized.replace(LogRedactionPatterns.signature, "sign=***")
@@ -1270,6 +1305,22 @@ object LogCollector {
         resolveCrashSnapshotFile(context.filesDir).isFile &&
             resolveRawCrashTraceFile(context.filesDir).let { it.isFile && it.length() > 0L }
 
+    internal fun inspectDiagnosticSummary(context: Context): DiagnosticLogSummary {
+        init(context)
+        val hasCrashSnapshot = resolveCrashSnapshotFile(context.filesDir).let { it.isFile && it.length() > 0L }
+        val hasRawCrashTrace = hasCrashSnapshot && hasRawCrashTrace(context)
+        val privateBytes = Logger.getPrivateLogArtifactsSize(context)
+        val profilingCount = Android17Diagnostics.retainedArtifacts(context).size
+        return DiagnosticLogSummary(
+            hasCrashSnapshot = hasCrashSnapshot,
+            hasRawCrashTrace = hasRawCrashTrace,
+            privateArtifactBytes = privateBytes,
+            enhancedLoggingEnabled = Logger.areVerboseRuntimeLogsEnabled(),
+            profilingArtifactCount = profilingCount,
+            inMemoryLogCount = getCount(),
+        )
+    }
+
     fun clearPendingCrashSnapshot() {
         val context = appContext ?: return
         runCatching {
@@ -1281,17 +1332,23 @@ object LogCollector {
 
     fun sharePendingCrashSnapshot(context: Context): Boolean {
         val snapshotFile = getPendingCrashSnapshotFile() ?: return false
-        return runCatching {
-            val cacheDir = File(context.cacheDir, LOG_DIRECTORY_NAME)
-            cacheDir.mkdirs()
-            val shareFile = File(cacheDir, CRASH_SNAPSHOT_FILE_NAME)
-            shareFile.writeText(sanitizeMessage(removeEmbeddedNativeTombstone(snapshotFile.readText())))
-            shareLogFileFromCache(context, shareFile)
-            true
-        }.getOrElse {
-            Log.e("LogCollector", "分享崩溃快照失败", it)
-            false
+        diskWriter.execute {
+            runCatching {
+                val cacheDir = File(context.cacheDir, LOG_DIRECTORY_NAME).apply { mkdirs() }
+                val shareFile = File(cacheDir, CRASH_SNAPSHOT_FILE_NAME)
+                shareFile.writeText(sanitizeMessage(removeEmbeddedNativeTombstone(snapshotFile.readText())))
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    if (context is android.app.Activity && (context.isFinishing || context.isDestroyed)) {
+                        return@post
+                    }
+                    shareLogFileFromCache(context, shareFile)
+                }
+            }.onFailure {
+                Log.e("LogCollector", "分享崩溃快照失败", it)
+                showExportToast(context, "崩溃快照准备失败，请在设置中导出诊断日志")
+            }
         }
+        return true
     }
     
     /**
@@ -1305,6 +1362,14 @@ object LogCollector {
         includeRawCrashTrace: Boolean = false,
     ) {
         init(context)
+        if (!isExporting.compareAndSet(false, true)) {
+            showExportToast(context, "正在整理诊断日志，请稍候…")
+            return
+        }
+        AnalyticsHelper.logFeatureAction(
+            feature = "diagnostics",
+            action = if (includeRawCrashTrace) "export_with_raw_trace" else "export_standard",
+        )
         // Queue behind pending writes: exporting immediately after an error must include it.
         // File reads, MediaStore writes and trace copies must not block the recovery UI.
         diskWriter.execute {
@@ -1334,7 +1399,14 @@ object LogCollector {
                         !crashContent.isNullOrBlank() }
                 val exportedAt = Date()
                 val exportStamp = fileDateFormat.format(exportedAt)
-                val shareCacheDir = File(context.cacheDir, LOG_DIRECTORY_NAME).apply { mkdirs() }
+                val shareCacheDir = File(context.cacheDir, LOG_DIRECTORY_NAME).apply {
+                    mkdirs()
+                    // 仅清理超过 10 分钟的旧导出缓存，避免误删当前正被系统分享面板读取的附件
+                    val staleCutoff = exportedAt.time - STALE_SHARE_CACHE_MAX_AGE_MS
+                    listFiles()
+                        ?.filter { it.isFile && it.lastModified() < staleCutoff }
+                        ?.forEach(File::delete)
+                }
                 val rawShareFile = rawTraceFile?.let { source ->
                     val target = File(shareCacheDir, "bilipai_native_trace_${exportStamp}.pb")
                     runCatching { source.copyTo(target, overwrite = true) }
@@ -1356,7 +1428,7 @@ object LogCollector {
                         processExitCount = recentProcessExits.size,
                         profilingArtifactCount = retainedProfiles.size,
                     )) {
-                    showExportToast(context, "暂无日志记录")
+                    showExportToast(context, "当前没有可导出的诊断日志")
                     return@execute
                 }
                 val content = buildDiagnosticExportContent(
@@ -1385,22 +1457,29 @@ object LogCollector {
                 val profilingFiles = if (retainedProfiles.isNotEmpty()) {
                     Android17Diagnostics.copyRetainedArtifactsTo(context, shareCacheDir)
                 } else emptyList()
+                val shareBodyText = resolveDiagnosticShareBody(
+                    hasRawTrace = rawShareFile != null,
+                    profilingCount = profilingFiles.size,
+                )
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
                     if (context is android.app.Activity && (context.isFinishing || context.isDestroyed)) {
                         return@post
                     }
                     val message = if (savedPath != null) {
-                        "文本日志已保存到 $savedPath"
-                    } else "日志已准备好，请选择分享方式"
+                        "诊断日志已保存到 $savedPath，正在打开分享"
+                    } else "诊断日志已准备好，请选择分享方式"
                     AppStatusPillBus.showOrToast(context, message, longDuration = true)
                     shareLogFilesFromCache(
-                        context,
-                        listOfNotNull(shareFile, rawShareFile) + profilingFiles
+                        context = context,
+                        files = listOfNotNull(shareFile, rawShareFile) + profilingFiles,
+                        shareBodyText = shareBodyText,
                     )
                 }
             } catch (error: Exception) {
                 Log.e("LogCollector", "导出日志失败", error)
-                showExportToast(context, "日志导出失败，请重试")
+                showExportToast(context, "诊断日志导出失败，请重试")
+            } finally {
+                isExporting.set(false)
             }
         }
     }
@@ -1512,10 +1591,18 @@ object LogCollector {
      * 分享日志文件（从缓存目录）
      */
     private fun shareLogFileFromCache(context: Context, logFile: File) {
-        shareLogFilesFromCache(context, listOf(logFile))
+        shareLogFilesFromCache(
+            context = context,
+            files = listOf(logFile),
+            shareBodyText = "请查看附件中的 BiliPai 崩溃快照日志",
+        )
     }
 
-    private fun shareLogFilesFromCache(context: Context, files: List<File>) {
+    private fun shareLogFilesFromCache(
+        context: Context,
+        files: List<File>,
+        shareBodyText: String = "请查看附件中的 BiliPai 诊断日志",
+    ) {
         try {
             val validFiles = files.filter(File::isFile)
             val uris = ArrayList(validFiles.map { file ->
@@ -1539,16 +1626,12 @@ object LogCollector {
                 } else {
                     putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
                 }
-                putExtra(Intent.EXTRA_SUBJECT, "BiliPai 日志反馈")
-                putExtra(
-                    Intent.EXTRA_TEXT,
-                    if (uris.size == 1) "请查看附件中的日志文件"
-                    else "请查看附件中的日志与用户主动导出的性能诊断文件"
-                )
+                putExtra(Intent.EXTRA_SUBJECT, "BiliPai 诊断日志反馈")
+                putExtra(Intent.EXTRA_TEXT, shareBodyText)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             
-            context.startActivity(Intent.createChooser(shareIntent, "分享日志"))
+            context.startActivity(Intent.createChooser(shareIntent, "分享诊断日志"))
         } catch (e: Exception) {
             Log.e("LogCollector", "分享失败", e)
         }

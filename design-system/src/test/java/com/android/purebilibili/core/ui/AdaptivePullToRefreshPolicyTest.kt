@@ -1,6 +1,7 @@
 package com.android.purebilibili.core.ui
 
 import com.android.purebilibili.core.theme.AppUiStyle
+import top.yukonga.miuix.kmp.basic.RefreshState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -155,5 +156,23 @@ class AdaptivePullToRefreshPolicyTest {
         val overpullScale = resolveMiuixPullIndicatorScale(3.0f, isRefreshing = false)
         assertTrue(overpullScale > 1f && overpullScale < 1.08f)
         assertEquals(1f, resolveMiuixPullIndicatorScale(2.0f, isRefreshing = true))
+    }
+
+    @Test
+    fun `miuix pull active tracks pulling and threshold states without locking refreshing scroll`() {
+        assertFalse(isMiuixPullToRefreshPullActive(0f, RefreshState.Idle))
+        assertFalse(isMiuixPullToRefreshPullActive(0f, RefreshState.Pulling))
+        assertTrue(isMiuixPullToRefreshPullActive(48f, RefreshState.Pulling))
+        assertTrue(isMiuixPullToRefreshPullActive(120f, RefreshState.ThresholdReached))
+        assertFalse(isMiuixPullToRefreshPullActive(80f, RefreshState.Refreshing))
+        assertFalse(isMiuixPullToRefreshPullActive(40f, RefreshState.RefreshComplete))
+    }
+
+    @Test
+    fun `material pull active tracks drag and rebound without locking steady refreshing scroll`() {
+        assertFalse(isMaterialPullToRefreshPullActive(isRefreshing = false, distanceFraction = 0f, isAnimating = false))
+        assertTrue(isMaterialPullToRefreshPullActive(isRefreshing = false, distanceFraction = 0.4f, isAnimating = false))
+        assertTrue(isMaterialPullToRefreshPullActive(isRefreshing = false, distanceFraction = 0f, isAnimating = true))
+        assertFalse(isMaterialPullToRefreshPullActive(isRefreshing = true, distanceFraction = 1f, isAnimating = false))
     }
 }

@@ -245,4 +245,32 @@ class LiveUpdatePolicyTest {
         assertEquals("12秒", formatLiveUpdatePreviewShortText(LiveUpdatePreviewState(20, 12, 15)))
         assertEquals("已完成", formatLiveUpdatePreviewShortText(LiveUpdatePreviewState(100, 0, 15)))
     }
+
+    @Test
+    fun progressStyleSpecClearsSegmentsAndPointsWhenIndeterminate() {
+        val (segments, points) = resolveDownloadProgressSegments(
+            LiveUpdateDownloadState(title = "A", progressPercent = 0),
+        )
+        val indeterminate = resolveLiveUpdateProgressStyleSpec(
+            progressPercent = 0,
+            indeterminate = true,
+            segments = segments,
+            points = points,
+        )
+        assertTrue(indeterminate.indeterminate)
+        assertNull(indeterminate.progress)
+        assertTrue(indeterminate.segments.isEmpty())
+        assertTrue(indeterminate.points.isEmpty())
+
+        val determinate = resolveLiveUpdateProgressStyleSpec(
+            progressPercent = 42,
+            indeterminate = false,
+            segments = segments,
+            points = points,
+        )
+        assertFalse(determinate.indeterminate)
+        assertEquals(42, determinate.progress)
+        assertEquals(segments, determinate.segments)
+        assertEquals(points, determinate.points)
+    }
 }

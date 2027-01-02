@@ -6,9 +6,23 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -19,26 +33,33 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbDown
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -64,10 +85,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.android.purebilibili.core.theme.LocalAppUiStyle
+import com.android.purebilibili.core.ui.blur.LocalChromeBackdropRecordingAllowed
+import com.android.purebilibili.core.ui.blur.rememberChromeBackdropSource
 import com.android.purebilibili.core.ui.components.AppIcon
 import com.android.purebilibili.core.ui.components.AppText
+import com.android.purebilibili.core.ui.liquidglass.primitives.GlassCapsuleShape
 import com.android.purebilibili.core.ui.motion.AppMotionTokens
 import com.android.purebilibili.core.ui.motion.rubberBandDistance
+import top.yukonga.miuix.kmp.blur.Backdrop
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
@@ -85,6 +110,10 @@ enum class AppStatusPillKind {
     WARNING,
     ERROR,
     LOADING,
+    LIKED,
+    UNLIKED,
+    DISLIKED,
+    UNDISLIKED,
 }
 
 data class AppStatusPillAction(
@@ -120,23 +149,51 @@ fun shouldDismissStatusPillOnSwipeUp(
     return dragOffsetYPx <= -dismissThresholdPx || (dragOffsetYPx < -6f && velocityYPxPerSec <= -650f)
 }
 
+/** 剥离文案开头与胶囊图标重复的状态符号前缀（如 "✓ "、"✅ "、"❌ "、"⚠ "），避免出现双对勾。 */
+fun stripLeadingStatusPillSymbol(message: String): String {
+    val trimmed = message.trim()
+    if (trimmed.isEmpty()) return trimmed
+    var index = 0
+    while (index < trimmed.length) {
+        val ch = trimmed[index]
+        val isStatusSymbol = ch == '✓' || ch == '✔' || ch == '✅' || ch == '☑' ||
+            ch == '✗' || ch == '✘' || ch == '✕' || ch == '✖' || ch == '❌' ||
+            ch == '⚠' || ch == 'ℹ' || ch == '\uFE0F' || ch == '\u200D'
+        if (isStatusSymbol) {
+            index += 1
+        } else if (index > 0 && ch.isWhitespace()) {
+            index += 1
+        } else {
+            break
+        }
+    }
+    return trimmed.substring(index).trim().ifEmpty { trimmed }
+}
+
 /** 根据简中/繁中/英文短提示文案推断语义状态图标类型。 */
 fun resolveStatusPillKindFromMessage(message: String): AppStatusPillKind {
     val text = message.trim()
     val lower = text.lowercase()
     return when {
-        text.contains("失败") || text.contains("失敗") || text.contains("错误") || text.contains("錯誤") ||
+        text.contains("取消点赞") || text.contains("取消點讚") || lower.contains("unliked") -> AppStatusPillKind.UNLIKED
+        text.contains("取消点踩") || text.contains("取消點踩") || lower.contains("undisliked") -> AppStatusPillKind.UNDISLIKED
+        text.contains("已点踩") || text.contains("已點踩") || lower.contains("disliked") -> AppStatusPillKind.DISLIKED
+        text.contains("已点赞") || text.contains("已按讚") || lower.contains("liked") -> AppStatusPillKind.LIKED
+        text.startsWith("✗") || text.startsWith("✘") || text.startsWith("✕") || text.startsWith("❌") ||
+            text.contains("失败") || text.contains("失敗") || text.contains("错误") || text.contains("錯誤") ||
             text.contains("异常") || text.contains("異常") || text.contains("无法") || text.contains("無法") ||
             text.contains("不支持") || text.contains("不支援") || text.contains("无效") || text.contains("無效") ||
             lower.contains("failed") || lower.contains("error") || lower.contains("unable") ||
             lower.contains("invalid") || lower.contains("unsupported") -> AppStatusPillKind.ERROR
-        text.contains("请先") || text.contains("請先") || text.contains("未登录") || text.contains("未登入") ||
+        text.startsWith("⚠") ||
+            text.contains("请先") || text.contains("請先") || text.contains("未登录") || text.contains("未登入") ||
             text.contains("未安装") || text.contains("未安裝") || text.contains("不能为空") || text.contains("不能為空") ||
             text.contains("没有可") || text.contains("沒有可") || text.contains("暂停") || text.contains("暫停") ||
             text.contains("受限") || text.contains("权限") || text.contains("權限") ||
             lower.contains("please ") || lower.contains("sign in") || lower.contains("log in") ||
             lower.contains("permission") || lower.contains("not installed") -> AppStatusPillKind.WARNING
-        text.contains("成功") || text.contains("已复制") || text.contains("已複製") ||
+        text.startsWith("✓") || text.startsWith("✔") || text.startsWith("✅") ||
+            text.contains("成功") || text.contains("已复制") || text.contains("已複製") ||
             text.contains("已保存") || text.contains("已儲存") || text.contains("已加入") ||
             text.contains("已添加") || text.contains("已新增") || text.contains("已发送") || text.contains("已發送") ||
             text.contains("已傳送") || text.contains("已收藏") || text.contains("已开启") || text.contains("已開啟") ||
@@ -223,11 +280,12 @@ object AppStatusPillBus {
     ) {
         val trimmed = message.trim()
         if (trimmed.isEmpty()) return
+        val displayMessage = stripLeadingStatusPillSymbol(trimmed)
         _signals.tryEmit(
             AppStatusPillSignal.Show(
                 AppStatusPillEvent(
                     id = nextId.getAndIncrement(),
-                    message = trimmed,
+                    message = displayMessage,
                     kind = kind,
                     action = action,
                     durationMs = durationMs,
@@ -505,12 +563,70 @@ private fun resolveStatusPillTopInsetDp(): Dp {
 }
 
 /**
+ * 由应用层注入状态胶囊的实时液态玻璃折射表面（复用亮度/音量手势浮层同一材质管线），
+ * 关闭液态玻璃或未注入时自动回退标准半透明材质。
+ */
+fun interface AppStatusPillGlassSurfaceProvider {
+    @Composable
+    fun surfaceModifier(
+        backdrop: Backdrop,
+        shape: Shape,
+        darkTheme: Boolean,
+    ): Modifier
+}
+
+val LocalAppStatusPillGlassSurfaceProvider =
+    staticCompositionLocalOf<AppStatusPillGlassSurfaceProvider?> { null }
+
+/**
+ * 同窗顶置灵动状态胶囊宿主（带按需背景录制）：
+ * 仅在胶囊实际展示且开启液态玻璃时录制下方内容，空闲时零录制开销；
+ * 采样就绪后以 120ms 柔和淡入真液态玻璃折射材质，参考亮度/音量手势胶囊实现。
+ */
+@Composable
+fun AppStatusPillBackdropHost(
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val state = rememberAppStatusPillHostState(enabled = enabled)
+    val current = state.activeEvent
+    val glassEligible = LocalAppThemeConfig.current.liquidGlassEnabled &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        LocalAppStatusPillGlassSurfaceProvider.current != null &&
+        LocalChromeBackdropRecordingAllowed.current
+    val recordingActive = current != null && glassEligible
+    val backdropSource = rememberChromeBackdropSource(recordingEnabled = recordingActive)
+    Box(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (recordingActive) backdropSource.modifier else Modifier),
+            content = content,
+        )
+        if (current != null) {
+            val topInset = resolveStatusPillTopInsetDp()
+            AppStatusPillCard(
+                state = state,
+                current = current,
+                topInset = topInset,
+                backdrop = backdropSource.backdrop.takeIf { recordingActive && backdropSource.isReady },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(200f),
+            )
+        }
+    }
+}
+
+/**
  * 同窗顶置灵动状态胶囊宿主：
  * 避开底栏与软键盘，按 MD3 / Miuix / 液态玻璃三材质原生呈现，支持上滑速度接管甩走与原地内容流变。
  */
 @Composable
 fun BoxScope.AppStatusPillHost(
     enabled: Boolean = true,
+    backdrop: Backdrop? = null,
 ) {
     val state = rememberAppStatusPillHostState(enabled = enabled)
     val current = state.activeEvent ?: return
@@ -519,6 +635,7 @@ fun BoxScope.AppStatusPillHost(
         state = state,
         current = current,
         topInset = topInset,
+        backdrop = backdrop,
         modifier = Modifier
             .align(Alignment.TopCenter)
             .zIndex(200f),
@@ -557,6 +674,7 @@ private fun AppStatusPillCard(
     state: AppStatusPillHostState,
     current: AppStatusPillEvent,
     topInset: Dp,
+    backdrop: Backdrop? = null,
     modifier: Modifier = Modifier,
 ) {
     val uiStyle = LocalAppUiStyle.current
@@ -569,7 +687,19 @@ private fun AppStatusPillCard(
 
     val liquidGlassEnabled = LocalAppThemeConfig.current.liquidGlassEnabled
     val darkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val pillShape = RoundedCornerShape(percent = 50)
+    val pillShape: Shape = if (liquidGlassEnabled) GlassCapsuleShape else RoundedCornerShape(percent = 50)
+    val glassProvider = LocalAppStatusPillGlassSurfaceProvider.current
+    val activeGlassBackdrop = backdrop?.takeIf {
+        liquidGlassEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && glassProvider != null
+    }
+    val glassReveal = animateFloatAsState(
+        targetValue = if (activeGlassBackdrop != null) 1f else 0f,
+        animationSpec = tween(if (reducedMotion || activeGlassBackdrop == null) 0 else 120),
+        label = "status-pill-glass-reveal",
+    )
+    val showFallbackSurface by remember(activeGlassBackdrop, glassReveal) {
+        derivedStateOf { activeGlassBackdrop == null || glassReveal.value < 1f }
+    }
     val containerColor = when {
         liquidGlassEnabled && darkTheme -> Color(0xCC1E2026)
         liquidGlassEnabled -> Color(0xE8F7F8FA)
@@ -579,12 +709,6 @@ private fun AppStatusPillCard(
         liquidGlassEnabled && darkTheme -> Color.White
         liquidGlassEnabled -> Color(0xFF14161B)
         else -> AppContentColors.primaryText()
-    }
-    val accentTint = when (current.kind) {
-        AppStatusPillKind.SUCCESS -> Color(0xFF2ECC71)
-        AppStatusPillKind.WARNING -> Color(0xFFF5A623)
-        AppStatusPillKind.ERROR -> AppContentColors.error()
-        AppStatusPillKind.INFO, AppStatusPillKind.LOADING -> AppContentColors.accent()
     }
 
     Box(
@@ -662,15 +786,47 @@ private fun AppStatusPillCard(
                 spotColor = Color.Black.copy(alpha = if (darkTheme) 0.42f else 0.18f),
             )
             .clip(pillShape)
-            .background(containerColor, pillShape)
-            .appDirectionalHairlineBorder(
-                shape = pillShape,
-                darkTheme = darkTheme,
-                liquidGlassEnabled = liquidGlassEnabled,
-                uiStyle = uiStyle,
-            )
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
+        if (activeGlassBackdrop != null && glassProvider != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer { alpha = glassReveal.value }
+                    .then(glassProvider.surfaceModifier(activeGlassBackdrop, pillShape, darkTheme)),
+            )
+        }
+        if (showFallbackSurface) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        alpha = if (activeGlassBackdrop == null) 1f else 1f - glassReveal.value
+                    }
+                    .background(containerColor, pillShape)
+                    .appDirectionalHairlineBorder(
+                        shape = pillShape,
+                        darkTheme = darkTheme,
+                        liquidGlassEnabled = liquidGlassEnabled,
+                        uiStyle = uiStyle,
+                    ),
+            )
+        }
+        val iconPulse = remember { Animatable(1f) }
+        LaunchedEffect(current.id, current.kind, reducedMotion) {
+            if (reducedMotion || current.kind == AppStatusPillKind.LOADING) {
+                iconPulse.snapTo(1f)
+            } else {
+                iconPulse.snapTo(0.74f)
+                iconPulse.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(
+                        dampingRatio = 0.56f,
+                        stiffness = Spring.StiffnessMedium,
+                    ),
+                )
+            }
+        }
         Row(
             modifier = Modifier
                 .widthIn(max = 360.dp)
@@ -684,46 +840,114 @@ private fun AppStatusPillCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            when (current.kind) {
-                AppStatusPillKind.LOADING -> AdaptiveLoadingIndicator(
-                    size = 16.dp,
-                    strokeWidth = 2.dp,
-                    color = accentTint,
-                )
-                AppStatusPillKind.SUCCESS -> AppIcon(
-                    imageVector = rememberAppCheckCircleIcon(),
-                    contentDescription = null,
-                    tint = accentTint,
-                    modifier = Modifier.size(18.dp),
-                )
-                AppStatusPillKind.WARNING -> AppIcon(
-                    imageVector = rememberAppWarningIcon(),
-                    contentDescription = null,
-                    tint = accentTint,
-                    modifier = Modifier.size(18.dp),
-                )
-                AppStatusPillKind.ERROR -> AppIcon(
-                    imageVector = rememberAppErrorIcon(),
-                    contentDescription = null,
-                    tint = accentTint,
-                    modifier = Modifier.size(18.dp),
-                )
-                AppStatusPillKind.INFO -> AppIcon(
-                    imageVector = rememberAppInfoIcon(),
-                    contentDescription = null,
-                    tint = accentTint,
-                    modifier = Modifier.size(18.dp),
+            AnimatedContent(
+                targetState = current.kind,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        (fadeIn(tween(150)) + scaleIn(
+                            initialScale = 0.65f,
+                            animationSpec = spring(dampingRatio = 0.62f, stiffness = 520f),
+                        )) togetherWith (fadeOut(tween(100)) + scaleOut(targetScale = 0.72f))
+                    }
+                },
+                modifier = Modifier.graphicsLayer {
+                    val s = iconPulse.value
+                    scaleX = s
+                    scaleY = s
+                },
+                label = "statusPillIcon",
+            ) { kind ->
+                val neutralMutedTint = if (darkTheme) Color(0xFFB4BAC6) else Color(0xFF6B7280)
+                val dislikeRedTint = if (darkTheme) Color(0xFFFF453A) else Color(0xFFE53935)
+                val iconTint = when (kind) {
+                    AppStatusPillKind.SUCCESS -> Color(0xFF2ECC71)
+                    AppStatusPillKind.WARNING -> Color(0xFFF5A623)
+                    AppStatusPillKind.ERROR -> AppContentColors.error()
+                    AppStatusPillKind.LIKED -> AppContentColors.accent()
+                    AppStatusPillKind.DISLIKED -> dislikeRedTint
+                    AppStatusPillKind.UNLIKED, AppStatusPillKind.UNDISLIKED -> neutralMutedTint
+                    AppStatusPillKind.INFO, AppStatusPillKind.LOADING -> AppContentColors.accent()
+                }
+                when (kind) {
+                    AppStatusPillKind.LOADING -> AdaptiveLoadingIndicator(
+                        size = 16.dp,
+                        strokeWidth = 2.dp,
+                        color = iconTint,
+                    )
+                    AppStatusPillKind.SUCCESS -> AppIcon(
+                        imageVector = rememberAppCheckCircleIcon(),
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    AppStatusPillKind.WARNING -> AppIcon(
+                        imageVector = rememberAppWarningIcon(),
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    AppStatusPillKind.ERROR -> AppIcon(
+                        imageVector = rememberAppErrorIcon(),
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    AppStatusPillKind.LIKED -> AppIcon(
+                        imageVector = rememberAppLikeFilledIcon(),
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    AppStatusPillKind.UNLIKED -> AppIcon(
+                        imageVector = rememberAppLikeIcon(),
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    AppStatusPillKind.DISLIKED -> AppIcon(
+                        imageVector = Icons.Rounded.ThumbDown,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    AppStatusPillKind.UNDISLIKED -> AppIcon(
+                        imageVector = Icons.Outlined.ThumbDown,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    AppStatusPillKind.INFO -> AppIcon(
+                        imageVector = rememberAppInfoIcon(),
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+            AnimatedContent(
+                targetState = current.message,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        (fadeIn(tween(160)) + slideInVertically(tween(180)) { it / 3 }) togetherWith
+                            (fadeOut(tween(100)) + slideOutVertically(tween(120)) { -it / 4 })
+                    }
+                },
+                modifier = Modifier.weight(1f, fill = false),
+                label = "statusPillMessage",
+            ) { message ->
+                AppText(
+                    text = message,
+                    color = textColor,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            AppText(
-                text = current.message,
-                color = textColor,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false),
-            )
             current.action?.let { action ->
                 AppText(
                     text = action.label,
