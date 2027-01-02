@@ -23,6 +23,7 @@ internal const val VIDEO_NAV_START_FULLSCREEN_KEY = "video_nav_start_fullscreen"
  * 列表阶段已预取过判定，带上它新详情页首帧就能进入正确布局，不必等播放器接口回包。
  */
 internal const val VIDEO_NAV_IS_VERTICAL_KEY = "video_nav_is_vertical"
+internal const val VIDEO_NAV_AUTO_PLAY_KEY = "video_nav_auto_play"
 
 internal fun resolveVideoNavigationStartInFullscreen(options: Bundle?): Boolean =
     options?.getBoolean(VIDEO_NAV_START_FULLSCREEN_KEY, false) == true
@@ -37,6 +38,21 @@ internal fun resolveVideoNavigationIsVertical(options: Bundle?): Boolean? =
         }
     }
 
+internal fun resolveVideoNavigationAutoPlay(options: Bundle?): Boolean? =
+    options?.let {
+        if (it.containsKey(VIDEO_NAV_AUTO_PLAY_KEY)) {
+            it.getBoolean(VIDEO_NAV_AUTO_PLAY_KEY)
+        } else {
+            null
+        }
+    }
+
+internal fun resolveRelatedNavigationAutoPlayOverride(
+    hasExplicitStep: Boolean,
+    isFullscreen: Boolean,
+    isActivelyPlaying: Boolean,
+): Boolean? = if (hasExplicitStep || isFullscreen || isActivelyPlaying) true else null
+
 internal fun resolveVideoNavigationSwitchDirection(options: Bundle?): String =
     options?.getString(VIDEO_NAV_SWITCH_DIRECTION_KEY)?.trim().orEmpty()
 
@@ -49,11 +65,13 @@ internal fun buildVideoNavigationOptions(
     fromRecommendation: Boolean = false,
     switchDirection: String? = null,
     forward: Boolean? = null,
+    autoPlay: Boolean? = null,
 ): Bundle? {
     val normalizedCover = coverUrl?.trim().orEmpty()
     val normalizedDirection = switchDirection?.trim().orEmpty()
     if (targetCid <= 0L && normalizedCover.isEmpty() && !startInFullscreen &&
-        isVertical == null && !fromRecommendation && normalizedDirection.isEmpty() && forward == null
+        isVertical == null && !fromRecommendation && normalizedDirection.isEmpty() &&
+        forward == null && autoPlay == null
     ) return base
     return Bundle().apply {
         if (base != null) {
@@ -75,6 +93,7 @@ internal fun buildVideoNavigationOptions(
             putBoolean(VIDEO_NAV_FROM_RECOMMENDATION_KEY, true)
         }
         if (forward != null) putBoolean(VIDEO_NAV_FORWARD_KEY, forward)
+        if (autoPlay != null) putBoolean(VIDEO_NAV_AUTO_PLAY_KEY, autoPlay)
         if (normalizedDirection.isNotEmpty()) {
             putString(VIDEO_NAV_SWITCH_DIRECTION_KEY, normalizedDirection)
         }

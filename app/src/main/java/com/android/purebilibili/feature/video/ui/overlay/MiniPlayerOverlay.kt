@@ -207,7 +207,10 @@ private fun MiniPlayerSessionOverlay(
         )
     }
     var miniPlayerWidthDp by rememberSaveable(configuration.screenWidthDp) {
-        mutableFloatStateOf(layoutPolicy.miniPlayerWidthDp.toFloat())
+        mutableFloatStateOf(
+            (miniPlayerManager.lastMiniPlayerWidthDp ?: layoutPolicy.miniPlayerWidthDp.toFloat())
+                .coerceIn(resizeBounds.minWidthDp, resizeBounds.maxWidthDp)
+        )
     }
     LaunchedEffect(resizeBounds) {
         miniPlayerWidthDp = miniPlayerWidthDp.coerceIn(
@@ -224,16 +227,35 @@ private fun MiniPlayerSessionOverlay(
             screenHeightDp = configuration.screenHeightDp,
         )
     }
+    var isResizing by remember { mutableStateOf(false) }
     val miniPlayerAspectRatio = adaptiveDimensions.aspectRatio
     val miniPlayerWidthDpEffective = adaptiveDimensions.widthDp
     val miniPlayerHeightDp = adaptiveDimensions.heightDp
-    val miniPlayerWidth = miniPlayerWidthDpEffective.dp
-    val miniPlayerHeight = miniPlayerHeightDp.dp
+    val animatedMiniPlayerWidthDp by animateFloatAsState(
+        targetValue = miniPlayerWidthDpEffective,
+        animationSpec = if (isResizing || reduceMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)
+        },
+        label = "miniPlayerWidth",
+    )
+    val animatedMiniPlayerHeightDp by animateFloatAsState(
+        targetValue = miniPlayerHeightDp,
+        animationSpec = if (isResizing || reduceMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium)
+        },
+        label = "miniPlayerHeight",
+    )
+    val miniPlayerWidth = animatedMiniPlayerWidthDp.dp
+    val miniPlayerHeight = animatedMiniPlayerHeightDp.dp
 
     val screenWidthPx = with(density) { configuration.screenWidthDp.dp.toPx() }
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
-    val miniPlayerWidthPx = with(density) { miniPlayerWidth.toPx() }
-    val miniPlayerHeightPx = with(density) { miniPlayerHeight.toPx() }
+    val miniPlayerWidthPx = with(density) { miniPlayerWidthDpEffective.dp.toPx() }
+    val miniPlayerHeightPx = with(density) { miniPlayerHeightDp.dp.toPx() }
     val paddingPx = with(density) { padding.toPx() }
     val dragTopInsetPx = with(density) { layoutPolicy.dragTopInsetDp.dp.toPx() }
     val dragBottomInsetPx = with(density) { layoutPolicy.dragBottomInsetDp.dp.toPx() }
@@ -286,6 +308,8 @@ private fun MiniPlayerSessionOverlay(
             topInsetPx = dragTopInsetPx,
             bottomInsetPx = dragBottomInsetPx,
             hingeSafeRegions = miniPlayerHingeSafeRegions,
+            preferredDockOnLeft = miniPlayerManager.lastMiniPlayerDockOnLeft,
+            preferredVerticalFraction = miniPlayerManager.lastMiniPlayerVerticalFraction,
         )
     }
 
@@ -311,17 +335,37 @@ private fun MiniPlayerSessionOverlay(
     var rawDragOffsetX by remember { mutableStateOf<Float?>(null) }
     var edgeStashSide by remember { mutableStateOf<MiniPlayerEdgeStashSide?>(null) }
     val edgeStashThresholdPx = with(density) { 28.dp.toPx() }
+    val edgeRubberBandMaxPx = with(density) { 22.dp.toPx() }
     val stashHaptic = rememberHapticFeedback(com.android.purebilibili.core.ui.AppHapticScene.PLAYER_GESTURES)
     val stashProgress = animateFloatAsState(
         targetValue = if (isStashed) 1f else 0f,
-        animationSpec = if (reduceMotion) snap() else tween(220, easing = AppMotionEasing.M1Standard),
+        animationSpec = if (reduceMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMedium)
+        },
         label = "miniPlayerEdgeCollapse",
+    )
+    val dragScale = animateFloatAsState(
+        targetValue = if (isDraggingPosition && !isStashed && !reduceMotion) 1.025f else 1f,
+        animationSpec = if (reduceMotion) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)
+        },
+        label = "miniPlayerDragScale",
     )
     val showExpandedPlayer by remember { derivedStateOf { stashProgress.value < 0.999f } }
     val showStashHandle by remember { derivedStateOf { stashProgress.value > 0.001f } }
 
-    var isResizing by remember { mutableStateOf(false) }
     var moreExpanded by remember { mutableStateOf(false) }
+    var seekFeedbackSeconds by remember { mutableIntStateOf(0) }
+    var seekFeedbackToken by remember { mutableIntStateOf(0) }
+    LaunchedEffect(seekFeedbackToken) {
+        if (seekFeedbackToken == 0) return@LaunchedEffect
+        delay(750L)
+        seekFeedbackSeconds = 0
+    }
     val chrome = resolveMiniPlayerOverlayChrome(
         showControls = showControls || moreExpanded,
         isDraggingPosition = isDraggingPosition,
@@ -338,6 +382,25 @@ private fun MiniPlayerSessionOverlay(
             !suppressContentForPip
     }
     val enteredViaNavigationMorph = remember { navigationHandoff != null }
+    val enteredViaSharedContainerLanding = remember {
+        navigationHandoff == null && miniPlayerMotion?.sharedMiniLandingPending == true
+    }
+    val awaitingSharedContainerLanding = miniPlayerMotion?.sharedMiniLandingPending == true
+    val sharedLandingAlpha = animateFloatAsState(
+        targetValue = if (awaitingSharedContainerLanding) 0f else 1f,
+        animationSpec = if (reduceMotion) snap() else tween(durationMillis = 120),
+        label = "miniPlayerSharedLandingAlpha",
+    )
+    val landingBounceScale = remember { Animatable(1f) }
+    val landingBounceToken = miniPlayerMotion?.sharedMiniLandingBounceToken ?: 0
+    LaunchedEffect(landingBounceToken, reduceMotion) {
+        if (landingBounceToken == 0 || reduceMotion) return@LaunchedEffect
+        landingBounceScale.snapTo(0.95f)
+        landingBounceScale.animateTo(
+            targetValue = 1f,
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        )
+    }
     var retainedHandoff by remember { mutableStateOf(navigationHandoff) }
     val landingVideo = remember { miniPlayerManager.currentBvid to miniPlayerManager.currentCid }
     val landingCover = retainedHandoff?.takeIf {
@@ -604,8 +667,9 @@ private fun MiniPlayerSessionOverlay(
     fun moveMiniPlayerBy(deltaX: Float, deltaY: Float) {
         val rawX = (rawDragOffsetX ?: offsetX) + deltaX
         rawDragOffsetX = rawX
+        val maxBoundX = (screenWidthPx - miniPlayerWidthPx - paddingPx).coerceAtLeast(paddingPx)
         val nextSide = resolveMiniPlayerEdgeStashSide(
-            rawX, paddingPx, (screenWidthPx - miniPlayerWidthPx - paddingPx).coerceAtLeast(paddingPx),
+            rawX, paddingPx, maxBoundX,
             edgeStashThresholdPx, edgeStashSide,
         )
         if (nextSide != null && nextSide != edgeStashSide) stashHaptic(HapticType.LIGHT)
@@ -621,7 +685,16 @@ private fun MiniPlayerSessionOverlay(
             topInsetPx = dragTopInsetPx,
             bottomInsetPx = dragBottomInsetPx
         )
-        offsetX = clamped.x
+        offsetX = if (reduceMotion) {
+            clamped.x
+        } else {
+            resolveMiniPlayerRubberBandOffsetX(
+                rawOffsetX = rawX,
+                minOffsetX = paddingPx,
+                maxOffsetX = maxBoundX,
+                maxOvershootPx = edgeRubberBandMaxPx,
+            )
+        }
         offsetY = clamped.y
     }
 
@@ -702,6 +775,16 @@ private fun MiniPlayerSessionOverlay(
                 pendingSnapVelocityY = decision.initialVelocityY
                 offsetX = decision.targetX
                 offsetY = decision.targetY
+                miniPlayerManager.lastMiniPlayerDockOnLeft =
+                    decision.targetX + miniPlayerWidthPx * 0.5f < screenWidthPx * 0.5f
+                miniPlayerManager.lastMiniPlayerVerticalFraction = resolveMiniPlayerVerticalFraction(
+                    offsetY = decision.targetY,
+                    screenHeightPx = screenHeightPx,
+                    miniPlayerHeightPx = miniPlayerHeightPx,
+                    outerPaddingPx = paddingPx,
+                    topInsetPx = dragTopInsetPx,
+                    bottomInsetPx = dragBottomInsetPx,
+                )
             }
         }
         lastInteractionTime = System.currentTimeMillis()
@@ -721,7 +804,8 @@ private fun MiniPlayerSessionOverlay(
         (android.os.Build.VERSION.SDK_INT < 36 ||
             fullscreenDisplay.smallestScreenWidthDp < com.android.purebilibili.core.util.LARGE_SCREEN_SMALLEST_WIDTH_DP)
     val onExpand by rememberUpdatedState(onExpandClick)
-    val latestExpand by rememberUpdatedState<() -> Unit> {
+    val onOpenDetail by rememberUpdatedState(onOpenDetailClick)
+    val latestExpandFullscreen by rememberUpdatedState<() -> Unit> {
         val view = playerViewRef[0]
         val bounds = cardCoordinates[0]?.takeIf { it.isAttached }?.boundsInWindow()
         val started = animateFullscreenExpansion && !miniPlayerManager.isLiveMode &&
@@ -735,6 +819,23 @@ private fun MiniPlayerSessionOverlay(
                 onExpand = { onExpand() },
             ) == true
         if (!started) onExpand()
+    }
+    val latestReturnToDetail by rememberUpdatedState<() -> Unit> {
+        val bounds = cardCoordinates[0]?.takeIf { it.isAttached }?.boundsInWindow()
+        val bvid = miniPlayerManager.currentBvid
+        if (!miniPlayerManager.isLiveMode && !miniPlayerManager.isBangumiMode &&
+            !bvid.isNullOrBlank() && bounds != null && !bounds.isEmpty
+        ) {
+            miniPlayerMotion?.recordDetailOpenAnchor(
+                MiniPlayerSharedReturnAnchor(
+                    bvid = bvid,
+                    cid = miniPlayerManager.currentCid,
+                    windowBounds = bounds,
+                    cornerRadiusDp = shellVisual.cardCornerRadiusDp.toFloat(),
+                )
+            )
+        }
+        onOpenDetail()
     }
 
     LaunchedEffect(
@@ -770,7 +871,10 @@ private fun MiniPlayerSessionOverlay(
                     pendingSnapVelocityX = 0f
                     offsetXAnimatable.animateTo(
                         targetValue = target,
-                        animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium),
+                        animationSpec = spring(
+                            dampingRatio = if (isStashed) 0.86f else 0.84f,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
                         initialVelocity = initialVelocity,
                     )
                 }
@@ -793,34 +897,48 @@ private fun MiniPlayerSessionOverlay(
                     pendingSnapVelocityY = 0f
                     offsetYAnimatable.animateTo(
                         targetValue = target,
-                        animationSpec = spring(dampingRatio = 1f, stiffness = Spring.StiffnessMedium),
+                        animationSpec = spring(
+                            dampingRatio = if (isStashed) 0.86f else 0.84f,
+                            stiffness = Spring.StiffnessMedium,
+                        ),
                         initialVelocity = initialVelocity,
                     )
                 }
             }
     }
 
-    // 回报小窗屏幕边界，供 PIP sourceRectHint 做无缝过渡；使用 snapshotFlow 避免每帧重启协程与重组。
+    // 回报小窗真实窗口坐标，供 PIP sourceRectHint 做无缝过渡；使用 snapshotFlow 避免每帧重启协程与重组。
     LaunchedEffect(
         offsetXAnimatable,
         offsetYAnimatable,
         miniPlayerWidthPx,
         miniPlayerHeightPx,
-        suppressContentForPip
+        suppressContentForPip,
+        isStashed,
     ) {
-        if (suppressContentForPip) {
+        if (suppressContentForPip || isStashed) {
             miniPlayerManager.miniPlayerSourceBoundsPx = null
             return@LaunchedEffect
         }
         snapshotFlow {
             offsetXAnimatable.value.roundToInt() to offsetYAnimatable.value.roundToInt()
         }.collect { (x, y) ->
-            miniPlayerManager.miniPlayerSourceBoundsPx = android.graphics.Rect(
-                x,
-                y,
-                (x + miniPlayerWidthPx).roundToInt(),
-                (y + miniPlayerHeightPx).roundToInt(),
-            )
+            val windowBounds = cardCoordinates[0]?.takeIf { it.isAttached }?.boundsInWindow()
+            miniPlayerManager.miniPlayerSourceBoundsPx = if (windowBounds != null && !windowBounds.isEmpty) {
+                android.graphics.Rect(
+                    windowBounds.left.roundToInt(),
+                    windowBounds.top.roundToInt(),
+                    windowBounds.right.roundToInt(),
+                    windowBounds.bottom.roundToInt(),
+                )
+            } else {
+                android.graphics.Rect(
+                    x,
+                    y,
+                    (x + miniPlayerWidthPx).roundToInt(),
+                    (y + miniPlayerHeightPx).roundToInt(),
+                )
+            }
         }
     }
 
@@ -828,7 +946,7 @@ private fun MiniPlayerSessionOverlay(
         iosMorphTween(MINI_PLAYER_VISIBILITY_DURATION_MILLIS)
     val visibilityFadeSpec: FiniteAnimationSpec<Float> =
         iosMorphTween(if (reduceMotion) 160 else MINI_PLAYER_VISIBILITY_DURATION_MILLIS)
-    val enterTransition = if (enteredViaNavigationMorph) {
+    val enterTransition = if (enteredViaNavigationMorph || enteredViaSharedContainerLanding) {
         EnterTransition.None
     } else if (reduceMotion) {
         fadeIn(animationSpec = visibilityFadeSpec)
@@ -864,11 +982,6 @@ private fun MiniPlayerSessionOverlay(
             modifier = modifier.zIndex(100f)
     ) {
         val haptic = rememberHapticFeedback()
-        LaunchedEffect(edgeStashSide) {
-            if (edgeStashSide != null) {
-                haptic(HapticType.LIGHT)
-            }
-        }
         if (isDraggingPosition && !isStashed && !suppressContentForPip) {
             val previewHeightPx = with(density) { layoutPolicy.stashedHeightDp.dp.toPx() }
             val previewWidthPx = with(density) { layoutPolicy.stashedWidthDp.dp.toPx() }
@@ -899,6 +1012,8 @@ private fun MiniPlayerSessionOverlay(
                     side = previewSide,
                     progress = previewProgress,
                     armed = edgeStashSide != null,
+                    isPlaying = isPlaying,
+                    reduceMotion = reduceMotion,
                     accentColor = accentColor,
                     modifier = Modifier
                         .offset {
@@ -919,9 +1034,11 @@ private fun MiniPlayerSessionOverlay(
                 modifier = Modifier
                     .offset { IntOffset(offsetXAnimatable.value.roundToInt(), offsetYAnimatable.value.roundToInt()) }
                     .zIndex(101f)
-                    .graphicsLayer { alpha = ((stashProgress.value - 0.35f) / 0.65f).coerceIn(0f, 1f) },
+                    .graphicsLayer { alpha = ((stashProgress.value - 0.2f) / 0.6f).coerceIn(0f, 1f) },
                 layoutPolicy = layoutPolicy,
                 accentColor = accentColor,
+                isPlaying = isPlaying,
+                reduceMotion = reduceMotion,
                 side = stashSide,
                 onUnstash = {
                     haptic(HapticType.LIGHT)
@@ -954,6 +1071,16 @@ private fun MiniPlayerSessionOverlay(
             // 正常播放器视图
             val miniPlayerCornerRadius = shellVisual.cardCornerRadiusDp.dp
             val miniPlayerShape = RoundedCornerShape(miniPlayerCornerRadius)
+            val borderWidth by animateDpAsState(
+                targetValue = if (isResizing) 1.5.dp else 0.8.dp,
+                animationSpec = if (reduceMotion) snap() else tween(160),
+                label = "miniPlayerBorderWidth",
+            )
+            val borderColor by animateColorAsState(
+                targetValue = if (isResizing) accentColor.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f),
+                animationSpec = if (reduceMotion) snap() else tween(160),
+                label = "miniPlayerBorderColor",
+            )
             AppCard(
                 modifier = Modifier
                     .then(autoHide.focusModifier)
@@ -963,8 +1090,16 @@ private fun MiniPlayerSessionOverlay(
                     .onVisibilityChanged(minFractionVisible = 0f) { miniPlayerInViewport = it }
                     .onGloballyPositioned { coordinates ->
                         cardCoordinates[0] = coordinates
+                        val bounds = coordinates.boundsInWindow()
+                        if (!bounds.isEmpty && !suppressContentForPip && !isStashed) {
+                            miniPlayerManager.miniPlayerSourceBoundsPx = android.graphics.Rect(
+                                bounds.left.roundToInt(),
+                                bounds.top.roundToInt(),
+                                bounds.right.roundToInt(),
+                                bounds.bottom.roundToInt(),
+                            )
+                        }
                         if (navigationHandoff != null) {
-                            val bounds = coordinates.boundsInWindow()
                             if (!bounds.isEmpty) navigationHandoff.target = MiniPlayerMotionTarget(
                                 bounds = bounds,
                                 cornerRadiusPx = with(density) { miniPlayerCornerRadius.toPx() },
@@ -973,10 +1108,17 @@ private fun MiniPlayerSessionOverlay(
                     }
                     .graphicsLayer {
                         val progress = stashProgress.value
+                        val liftScale = (1f + (dragScale.value - 1f) * (1f - progress)) * landingBounceScale.value
                         transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = 1f + (layoutPolicy.stashedWidthDp / miniPlayerWidthDpEffective - 1f) * progress
-                        scaleY = 1f + (layoutPolicy.stashedHeightDp / miniPlayerHeightDp - 1f) * progress
-                        alpha = if (contentHidden || awaitingMorphLanding) 0f else (1f - progress * 1.6f).coerceIn(0f, 1f)
+                        scaleX = (1f + (layoutPolicy.stashedWidthDp / animatedMiniPlayerWidthDp - 1f) * progress) * liftScale
+                        scaleY = (1f + (layoutPolicy.stashedHeightDp / animatedMiniPlayerHeightDp - 1f) * progress) * liftScale
+                        translationX = -size.width * (liftScale - 1f) * 0.5f
+                        translationY = -size.height * (liftScale - 1f) * 0.5f
+                        alpha = if (contentHidden || awaitingMorphLanding) {
+                            0f
+                        } else {
+                            ((1f - progress * 1.25f) * sharedLandingAlpha.value).coerceIn(0f, 1f)
+                        }
                     }
                     .shadow(
                         shellVisual.cardShadowDp.dp,
@@ -999,16 +1141,47 @@ private fun MiniPlayerSessionOverlay(
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
                                     val activePointers = event.changes.filter { it.pressed }
                                     if (activePointers.size >= 2) {
-                                        val zoom = event.calculateZoom()
-                                        if (zoom != 1f) {
-                                            miniPlayerWidthDp = (miniPlayerWidthDp * zoom).coerceIn(
-                                                resizeBounds.minWidthDp,
-                                                resizeBounds.maxWidthDp
-                                            )
-                                        }
                                         isPinching = true
                                         isResizing = true
                                         showControls = true
+                                        val zoom = event.calculateZoom()
+                                        if (zoom != 1f) {
+                                            val oldDims = layoutPolicy.dimensionsForWindow(
+                                                videoAspectRatio = miniPlayerManager.videoAspectRatio,
+                                                widthDp = miniPlayerWidthDp,
+                                                screenWidthDp = configuration.screenWidthDp,
+                                                screenHeightDp = configuration.screenHeightDp,
+                                            )
+                                            val nextWidthDp = (miniPlayerWidthDp * zoom).coerceIn(
+                                                resizeBounds.minWidthDp,
+                                                resizeBounds.maxWidthDp
+                                            )
+                                            if (nextWidthDp != miniPlayerWidthDp) {
+                                                val newDims = layoutPolicy.dimensionsForWindow(
+                                                    videoAspectRatio = miniPlayerManager.videoAspectRatio,
+                                                    widthDp = nextWidthDp,
+                                                    screenWidthDp = configuration.screenWidthDp,
+                                                    screenHeightDp = configuration.screenHeightDp,
+                                                )
+                                                val centered = resolveMiniPlayerCenteredResizeOffset(
+                                                    offsetX = offsetX,
+                                                    offsetY = offsetY,
+                                                    oldWidthPx = with(density) { oldDims.widthDp.dp.toPx() },
+                                                    oldHeightPx = with(density) { oldDims.heightDp.dp.toPx() },
+                                                    newWidthPx = with(density) { newDims.widthDp.dp.toPx() },
+                                                    newHeightPx = with(density) { newDims.heightDp.dp.toPx() },
+                                                    screenWidthPx = screenWidthPx,
+                                                    screenHeightPx = screenHeightPx,
+                                                    outerPaddingPx = paddingPx,
+                                                    topInsetPx = dragTopInsetPx,
+                                                    bottomInsetPx = dragBottomInsetPx,
+                                                    hingeSafeRegions = miniPlayerHingeSafeRegions,
+                                                )
+                                                miniPlayerWidthDp = nextWidthDp
+                                                offsetX = centered.x
+                                                offsetY = centered.y
+                                            }
+                                        }
                                         event.changes.forEach { it.consume() }
                                     } else if (isPinching) {
                                         // 抬指释放阶段也一并消费，防止松手事件漏传给单击/双击手势。
@@ -1019,6 +1192,7 @@ private fun MiniPlayerSessionOverlay(
                             } finally {
                                 if (isPinching) {
                                     isResizing = false
+                                    miniPlayerManager.lastMiniPlayerWidthDp = miniPlayerWidthDp
                                     latestClampMiniPlayer()
                                     lastInteractionTime = System.currentTimeMillis()
                                 }
@@ -1026,8 +1200,8 @@ private fun MiniPlayerSessionOverlay(
                         }
                     }
                     .border(
-                        width = if (isResizing) 1.2.dp else 0.8.dp,
-                        color = if (isResizing) accentColor.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.16f),
+                        width = borderWidth,
+                        color = borderColor,
                         shape = miniPlayerShape,
                     ),
                 shape = AppCardShape.Uniform(miniPlayerCornerRadius),
@@ -1071,12 +1245,25 @@ private fun MiniPlayerSessionOverlay(
                                     lastInteractionTime = System.currentTimeMillis()
                                 }
                             },
-                            onDoubleTap = { latestExpand() }
+                            onDoubleTap = { latestReturnToDetail() }
                         )
                     }
             ) {
-                // 视频画面
-                player?.takeUnless { awaitingMorphLanding }?.let { exoPlayer ->
+                // 首帧封面底图：在 PlayerView 刚挂载或切 Surface 的 1~2 帧内承接视觉，避免露出黑框。
+                val miniCoverUrl = miniPlayerManager.currentCover
+                if (miniCoverUrl.isNotBlank() && !awaitingMorphLanding) {
+                    com.android.purebilibili.core.ui.components.PageAwareAsyncImage(
+                        model = com.android.purebilibili.core.util.FormatUtils.fixImageUrl(miniCoverUrl),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(miniPlayerShape),
+                    )
+                }
+
+                // 视频画面（共享容器或导航 Morph 落地前延迟挂载，避免提前抢走正在缩拢的详情页 Surface）
+                player?.takeUnless { awaitingMorphLanding || awaitingSharedContainerLanding }?.let { exoPlayer ->
                     val useTextureSurface = com.android.purebilibili.feature.video.ui.components.rememberCompatibleVideoTextureSurface(
                         exoPlayer, miniPlayerManager.cachedUiState?.currentQuality ?: 0,
                     )
@@ -1123,16 +1310,29 @@ private fun MiniPlayerSessionOverlay(
                 player?.let { currentPlayer ->
                     // 退出小窗/落地过渡期间不再叠一层缓冲动画，避免详情页起播前先闪一个小圈。
                     if (miniPlayerManager.isMiniMode && miniPlayerManager.isActive &&
-                        visualWorkActive && miniPlayerInViewport && !contentHidden && !awaitingMorphLanding &&
+                        visualWorkActive && miniPlayerInViewport && !contentHidden &&
+                        !awaitingMorphLanding && !awaitingSharedContainerLanding &&
                         !isStashed && !dismissing && !suppressContentForPip && landingCover == null
                     ) {
                         PlayerBufferingIndicator(player = currentPlayer, modifier = Modifier.align(Alignment.Center))
                     }
                 }
 
-                // 控件直接叠在视频上；玻璃与原生材质共用媒体白色图标，不增加标题栏。
+                // 控件直接叠在视频上；展开时叠加轻度暗角提升亮色画面上的对比度。
                 val chromeFadeEnter = if (reduceMotion) EnterTransition.None else fadeIn(tween(180))
                 val chromeFadeExit = if (reduceMotion) ExitTransition.None else fadeOut(tween(150))
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = chrome.showHeaderChrome,
+                    enter = chromeFadeEnter,
+                    exit = chromeFadeExit,
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.24f)),
+                    )
+                }
                 androidx.compose.animation.AnimatedVisibility(
                     visible = chrome.showHeaderChrome,
                     enter = chromeFadeEnter,
@@ -1143,80 +1343,132 @@ private fun MiniPlayerSessionOverlay(
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .height(56.dp)
+                                .height(52.dp)
                                 .align(Alignment.TopCenter)
-                                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .58f), Color.Transparent)))
+                                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.56f), Color.Transparent)))
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .align(Alignment.TopCenter)
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (controlLayout.showCloseButton) {
-                                AppIconButton(
+                                MiniPlayerCircleControlButton(
                                     onClick = { dismissMiniPlayer(fromCloseButton = true) },
-                                    modifier = Modifier.size(48.dp).onGloballyPositioned { closeCoordinates[0] = it },
+                                    modifier = Modifier.onGloballyPositioned { closeCoordinates[0] = it },
+                                    touchSize = 40.dp,
+                                    badgeSize = 30.dp,
                                 ) {
-                                    AppIcon(clearIcon, stringResource(R.string.w9v_mini_close), tint = Color.White, modifier = Modifier.size(24.dp))
+                                    AppIcon(clearIcon, stringResource(R.string.w9v_mini_close), tint = Color.White, modifier = Modifier.size(18.dp))
                                 }
                             }
                             Spacer(Modifier.weight(1f))
                             if (chrome.showCenterControls && controlLayout.showHeaderTransport) {
-                                AppIconButton(onClick = ::toggleMiniPlayback, modifier = Modifier.size(48.dp)) {
+                                MiniPlayerCircleControlButton(
+                                    onClick = ::toggleMiniPlayback,
+                                    touchSize = 40.dp,
+                                    badgeSize = 30.dp,
+                                ) {
                                     com.android.purebilibili.core.ui.components.AppMorphingPlayPauseIcon(
                                         isPlaying = isPlaying,
                                         contentDescription = stringResource(if (isPlaying) R.string.w9v_pause else R.string.w9v_play),
                                         tint = Color.White,
-                                        modifier = Modifier.size(28.dp),
+                                        modifier = Modifier.size(20.dp),
                                     )
                                 }
                             }
-                            com.android.purebilibili.core.ui.components.AppGlassMenuAnchor(onOpen = { moreExpanded = true }) {
-                                AppIconButton(onClick = { moreExpanded = true }, modifier = Modifier.size(48.dp)) {
-                                    AppIcon(Icons.Outlined.MoreVert, stringResource(R.string.w9v_mini_more), tint = Color.White, modifier = Modifier.size(20.dp))
-                                }
-                                AppDropdownMenu(expanded = moreExpanded, onDismissRequest = {
-                                    moreExpanded = false
-                                    lastInteractionTime = System.currentTimeMillis()
-                                }) {
-                                    if (!controlLayout.showCloseButton) {
-                                        AppDropdownMenuItem(text = { AppText(stringResource(R.string.w9v_mini_close)) }, onClick = {
-                                            moreExpanded = false
-                                            dismissMiniPlayer()
-                                        })
-                                    }
-                                    if (!controlLayout.showBottomTransport && !controlLayout.showHeaderTransport) {
-                                        AppDropdownMenuItem(text = { AppText(stringResource(if (isPlaying) R.string.w9v_pause else R.string.w9v_play)) }, onClick = {
-                                            moreExpanded = false
-                                            toggleMiniPlayback()
-                                        })
-                                    }
-                                    AppDropdownMenuItem(text = { AppText(stringResource(R.string.w9v_mini_return_detail)) }, onClick = {
-                                        moreExpanded = false
-                                        onOpenDetailClick()
-                                    })
-                                    AppDropdownMenuItem(text = { AppText(stringResource(R.string.w9v_mini_reset_size)) }, onClick = {
-                                        moreExpanded = false
-                                        miniPlayerWidthDp = layoutPolicy.miniPlayerWidthDp.toFloat()
-                                            .coerceIn(resizeBounds.minWidthDp, resizeBounds.maxWidthDp)
+                            Box(
+                                modifier = Modifier.size(40.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                com.android.purebilibili.core.ui.components.AppGlassMenuAnchor(
+                                    onOpen = {
                                         lastInteractionTime = System.currentTimeMillis()
-                                    })
-                                    AppDropdownMenuItem(text = { AppText(stringResource(R.string.w9v_mini_stash_edge)) }, onClick = {
+                                        moreExpanded = true
+                                    },
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.36f))
+                                            .appDirectionalHairlineBorder(CircleShape, darkTheme = true)
+                                            .clickable(
+                                                role = Role.Button,
+                                                onClickLabel = stringResource(R.string.w9v_mini_more),
+                                                onClick = {
+                                                    lastInteractionTime = System.currentTimeMillis()
+                                                    moreExpanded = true
+                                                },
+                                            ),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        AppIcon(
+                                            Icons.Outlined.MoreVert,
+                                            stringResource(R.string.w9v_mini_more),
+                                            tint = Color.White,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                    }
+                                    AppDropdownMenu(expanded = moreExpanded, onDismissRequest = {
                                         moreExpanded = false
-                                        stashMiniPlayer(if (offsetX + miniPlayerWidthPx / 2 < screenWidthPx / 2) {
-                                            com.android.purebilibili.core.util.CardPositionManager.CardHorizontalPosition.LEFT
-                                        } else com.android.purebilibili.core.util.CardPositionManager.CardHorizontalPosition.RIGHT)
-                                    })
-                                    if (onPictureInPictureClick != null) {
-                                        AppDropdownMenuItem(text = { AppText(stringResource(R.string.w9v_mini_system_pip)) }, onClick = {
+                                        lastInteractionTime = System.currentTimeMillis()
+                                    }) {
+                                        if (!controlLayout.showCloseButton) {
+                                            AppDropdownMenuItem(text = { AppText(stringResource(R.string.w9v_mini_close)) }, onClick = {
+                                                moreExpanded = false
+                                                dismissMiniPlayer()
+                                            })
+                                        }
+                                        if (!controlLayout.showBottomTransport && !controlLayout.showHeaderTransport) {
+                                            AppDropdownMenuItem(text = { AppText(stringResource(if (isPlaying) R.string.w9v_pause else R.string.w9v_play)) }, onClick = {
+                                                moreExpanded = false
+                                                toggleMiniPlayback()
+                                            })
+                                        }
+                                        if (!controlLayout.showExpandButton) {
+                                            AppDropdownMenuItem(text = { AppText(stringResource(R.string.w9v_mini_return_detail)) }, onClick = {
+                                                moreExpanded = false
+                                                latestReturnToDetail()
+                                            })
+                                        }
+                                        if (!miniPlayerManager.isLiveMode) {
+                                            AppDropdownMenuItem(text = { AppText(stringResource(R.string.preview_fullscreen_play)) }, onClick = {
+                                                moreExpanded = false
+                                                latestExpandFullscreen()
+                                            })
+                                        }
+                                        AppDropdownMenuItem(text = { AppText(stringResource(R.string.w9v_mini_reset_size)) }, onClick = {
                                             moreExpanded = false
-                                            onPictureInPictureClick()
+                                            miniPlayerWidthDp = layoutPolicy.miniPlayerWidthDp.toFloat()
+                                                .coerceIn(resizeBounds.minWidthDp, resizeBounds.maxWidthDp)
+                                            miniPlayerManager.lastMiniPlayerWidthDp = miniPlayerWidthDp
+                                            lastInteractionTime = System.currentTimeMillis()
                                         })
+                                        AppDropdownMenuItem(text = { AppText(stringResource(R.string.w9v_mini_stash_edge)) }, onClick = {
+                                            moreExpanded = false
+                                            stashMiniPlayer(if (offsetX + miniPlayerWidthPx / 2 < screenWidthPx / 2) {
+                                                com.android.purebilibili.core.util.CardPositionManager.CardHorizontalPosition.LEFT
+                                            } else com.android.purebilibili.core.util.CardPositionManager.CardHorizontalPosition.RIGHT)
+                                        })
+                                        if (onPictureInPictureClick != null) {
+                                            AppDropdownMenuItem(text = { AppText(stringResource(R.string.w9v_mini_system_pip)) }, onClick = {
+                                                moreExpanded = false
+                                                onPictureInPictureClick()
+                                            })
+                                        }
                                     }
                                 }
                             }
                             if (controlLayout.showExpandButton) {
-                                AppIconButton(onClick = { latestExpand() }, modifier = Modifier.size(48.dp)) {
-                                    AppIcon(Icons.Outlined.OpenInFull, stringResource(R.string.w9v_mini_expand), tint = Color.White, modifier = Modifier.size(24.dp))
+                                MiniPlayerCircleControlButton(
+                                    onClick = { latestReturnToDetail() },
+                                    touchSize = 40.dp,
+                                    badgeSize = 30.dp,
+                                ) {
+                                    AppIcon(Icons.Outlined.OpenInFull, stringResource(R.string.w9v_mini_return_detail), tint = Color.White, modifier = Modifier.size(17.dp))
                                 }
                             }
                         }
@@ -1239,59 +1491,75 @@ private fun MiniPlayerSessionOverlay(
                                 .align(Alignment.BottomCenter)
                                 .background(
                                     Brush.verticalGradient(
-                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.68f))
+                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.64f))
                                     )
                                 )
                         )
 
-                        // 居中主播控区；窄竖屏小窗只保留播放键，避免与关闭、展开等按钮互相遮挡。
+                        // 居中主播控区；左右 10s 按钮与主播放键均配暗色圆底，保证亮色视频背景下清晰可读。
                         Row(
                             modifier = Modifier.align(Alignment.Center),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             if (controlLayout.showSeekButtons) {
-                                AppIconButton(onClick = {
-                                    lastInteractionTime = System.currentTimeMillis()
-                                    player?.let { seekPlayerFromUserAction(it, (it.currentPosition - 10_000L).coerceAtLeast(0L)) }
-                                }, modifier = Modifier.size(44.dp)) {
-                                    AppIcon(Icons.Filled.Replay10, stringResource(R.string.w9v_mini_back_10s), tint = Color.White, modifier = Modifier.size(24.dp))
+                                MiniPlayerCircleControlButton(
+                                    onClick = {
+                                        lastInteractionTime = System.currentTimeMillis()
+                                        player?.let { seekPlayerFromUserAction(it, (it.currentPosition - 10_000L).coerceAtLeast(0L)) }
+                                        seekFeedbackSeconds = if (seekFeedbackSeconds < 0) seekFeedbackSeconds - 10 else -10
+                                        seekFeedbackToken++
+                                    },
+                                    touchSize = 44.dp,
+                                    badgeSize = 34.dp,
+                                    containerAlpha = 0.38f,
+                                ) {
+                                    AppIcon(Icons.Filled.Replay10, stringResource(R.string.w9v_mini_back_10s), tint = Color.White, modifier = Modifier.size(20.dp))
                                 }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.38f))
-                                    .appDirectionalHairlineBorder(CircleShape, darkTheme = true),
-                                contentAlignment = Alignment.Center,
+                            MiniPlayerCircleControlButton(
+                                onClick = ::toggleMiniPlayback,
+                                touchSize = 46.dp,
+                                badgeSize = 44.dp,
+                                containerAlpha = 0.48f,
                             ) {
-                                AppIconButton(onClick = ::toggleMiniPlayback, modifier = Modifier.size(44.dp)) {
-                                    AppIcon(
-                                        imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                        contentDescription = stringResource(if (isPlaying) R.string.w9v_pause else R.string.w9v_play),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(28.dp),
-                                    )
-                                }
+                                com.android.purebilibili.core.ui.components.AppMorphingPlayPauseIcon(
+                                    isPlaying = isPlaying,
+                                    contentDescription = stringResource(if (isPlaying) R.string.w9v_pause else R.string.w9v_play),
+                                    tint = Color.White,
+                                    modifier = Modifier.size(26.dp),
+                                )
                             }
                             if (controlLayout.showSeekButtons) {
-                                AppIconButton(onClick = {
-                                    lastInteractionTime = System.currentTimeMillis()
-                                    player?.let { seekPlayerFromUserAction(it, (it.currentPosition + 10_000L).coerceAtMost(duration)) }
-                                }, modifier = Modifier.size(44.dp)) {
-                                    AppIcon(Icons.Filled.Forward10, stringResource(R.string.w9v_mini_forward_10s), tint = Color.White, modifier = Modifier.size(24.dp))
+                                MiniPlayerCircleControlButton(
+                                    onClick = {
+                                        lastInteractionTime = System.currentTimeMillis()
+                                        player?.let { seekPlayerFromUserAction(it, (it.currentPosition + 10_000L).coerceAtMost(duration)) }
+                                        seekFeedbackSeconds = if (seekFeedbackSeconds > 0) seekFeedbackSeconds + 10 else 10
+                                        seekFeedbackToken++
+                                    },
+                                    touchSize = 44.dp,
+                                    badgeSize = 34.dp,
+                                    containerAlpha = 0.38f,
+                                ) {
+                                    AppIcon(Icons.Filled.Forward10, stringResource(R.string.w9v_mini_forward_10s), tint = Color.White, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }
 
+                        val progressBarBottomInsetDp = 5
+                        val badgeBottomPaddingDp = if (miniPlayerManager.isLiveMode) {
+                            8
+                        } else {
+                            progressBarBottomInsetDp + layoutPolicy.progressBarHeightDp + 5
+                        }
                         if (miniPlayerWidthDpEffective >= 184f) {
                             MiniPlayerTimeBadge(
                                 isLiveMode = miniPlayerManager.isLiveMode,
                                 positionMsProvider = { currentPositionMs },
                                 durationMsProvider = { duration },
                                 accentColor = accentColor,
-                                bottomPaddingDp = layoutPolicy.progressBarHeightDp + 6,
+                                bottomPaddingDp = badgeBottomPaddingDp,
                                 modifier = Modifier.align(Alignment.BottomStart),
                             )
                         }
@@ -1299,24 +1567,46 @@ private fun MiniPlayerSessionOverlay(
                 }
 
 
+                val progressBarBottomInsetDp = 5
+                val progressBarHorizontalInsetDp = 10
+                val seekBadgeBottomPaddingDp = if (miniPlayerManager.isLiveMode) {
+                    8
+                } else {
+                    progressBarBottomInsetDp + layoutPolicy.progressBarHeightDp + 5
+                }
+                MiniPlayerSeekFeedbackBadge(
+                    seekDeltaSeconds = seekFeedbackSeconds,
+                    bottomPaddingDp = seekBadgeBottomPaddingDp,
+                    horizontalInsetDp = progressBarHorizontalInsetDp,
+                    cornerRadiusDp = shellVisual.seekHintCornerRadiusDp,
+                    reduceMotion = reduceMotion,
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                )
+
                 // 进度条 - 仅视频模式显示（直播没有进度）
                 if (!miniPlayerManager.isLiveMode && chrome.showProgressBar) {
-                AppLinearProgressIndicator(
-                    progress = { currentProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(layoutPolicy.progressBarHeightDp.dp)
-                        .align(Alignment.BottomCenter)
-                        .alpha(chrome.progressBarAlpha)
-                        .clip(
-                            RoundedCornerShape(
-                                bottomStart = shellVisual.cardCornerRadiusDp.dp,
-                                bottomEnd = shellVisual.cardCornerRadiusDp.dp
-                            )
-                        ),
-                    color = accentColor,
-                    trackColor = Color.White.copy(alpha = 0.3f)
-                )
+                    val progressBarHeight by animateDpAsState(
+                        targetValue = if (chrome.showCenterControls) {
+                            (layoutPolicy.progressBarHeightDp + 1).dp
+                        } else {
+                            layoutPolicy.progressBarHeightDp.dp
+                        },
+                        animationSpec = if (reduceMotion) snap() else tween(160),
+                        label = "miniPlayerProgressHeight",
+                    )
+                    AppLinearProgressIndicator(
+                        progress = { currentProgress },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = progressBarHorizontalInsetDp.dp)
+                            .padding(bottom = progressBarBottomInsetDp.dp)
+                            .fillMaxWidth()
+                            .height(progressBarHeight)
+                            .alpha(chrome.progressBarAlpha)
+                            .clip(CircleShape),
+                        color = accentColor,
+                        trackColor = Color.White.copy(alpha = 0.28f)
+                    )
                 }
 
 
@@ -1332,6 +1622,8 @@ private fun MiniPlayerEdgeStashPreview(
     side: MiniPlayerEdgeStashSide,
     progress: Float,
     armed: Boolean,
+    isPlaying: Boolean,
+    reduceMotion: Boolean,
     accentColor: Color,
     modifier: Modifier = Modifier,
 ) {
@@ -1345,16 +1637,22 @@ private fun MiniPlayerEdgeStashPreview(
         MiniPlayerEdgeHandle(
             left = left,
             highlighted = armed,
+            isPlaying = isPlaying,
             accentColor = accentColor,
             modifier = Modifier.fillMaxSize(),
         )
-        if (armed) {
+        AnimatedVisibility(
+            visible = armed,
+            enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(140)) + scaleIn(tween(140), initialScale = 0.9f),
+            exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.92f),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset(x = if (left) 48.dp else (-96).dp)
+                // 提示框独立测量，不受侧边拉手的窄宽度约束。
+                .wrapContentSize(Alignment.CenterStart, unbounded = true)
+                .width(88.dp),
+        ) {
             AppSurface(
-                modifier = Modifier.align(Alignment.CenterStart)
-                    .offset(x = if (left) 48.dp else (-96).dp)
-                    // 提示框独立测量，不受侧边拉手的窄宽度约束。
-                    .wrapContentSize(Alignment.CenterStart, unbounded = true)
-                    .width(88.dp),
                 shape = RoundedCornerShape(12.dp),
                 color = Color.Black.copy(alpha = 0.78f),
             ) {
@@ -1384,6 +1682,8 @@ private fun StashedMiniPlayerView(
     modifier: Modifier,
     layoutPolicy: MiniPlayerOverlayLayoutPolicy,
     accentColor: Color,
+    isPlaying: Boolean,
+    reduceMotion: Boolean,
     side: com.android.purebilibili.core.util.CardPositionManager.CardHorizontalPosition,
     onUnstash: () -> Unit,
     onDrag: (Float) -> Unit
@@ -1391,27 +1691,50 @@ private fun StashedMiniPlayerView(
     val latestOnDrag by rememberUpdatedState(onDrag)
     val latestOnUnstash by rememberUpdatedState(onUnstash)
     val isLeft = side == com.android.purebilibili.core.util.CardPositionManager.CardHorizontalPosition.LEFT
-    val pullUnstashThresholdPx = with(LocalDensity.current) { 28.dp.toPx() }
+    val density = LocalDensity.current
+    val pullUnstashThresholdPx = with(density) { 28.dp.toPx() }
+    val maxPullPreviewPx = with(density) { 10.dp.toPx() }
+    var rawPullProgress by remember(isLeft) { mutableFloatStateOf(0f) }
+    val animatedPullProgress by animateFloatAsState(
+        targetValue = rawPullProgress,
+        animationSpec = if (reduceMotion || rawPullProgress > 0f) {
+            snap()
+        } else {
+            spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMedium)
+        },
+        label = "miniPlayerStashPull",
+    )
     val restoreMiniLabel = stringResource(R.string.w9v_mini_restore)
     val restoreMiniDesc = stringResource(R.string.w9v_mini_restore_desc)
     Box(
         modifier = modifier
             .width(layoutPolicy.stashedWidthDp.dp)
             .height(layoutPolicy.stashedHeightDp.dp)
+            .graphicsLayer {
+                val p = animatedPullProgress
+                translationX = (if (isLeft) 1f else -1f) * maxPullPreviewPx * p
+                val s = 1f + 0.08f * p
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(if (isLeft) 0f else 1f, 0.5f)
+            }
             .pointerInput(isLeft) {
                 var accumulatedPullX = 0f
                 var unstashedByPull = false
                 detectDragGestures(
                     onDragStart = {
                         accumulatedPullX = 0f
+                        rawPullProgress = 0f
                         unstashedByPull = false
                     },
                     onDragEnd = {
                         accumulatedPullX = 0f
+                        rawPullProgress = 0f
                         unstashedByPull = false
                     },
                     onDragCancel = {
                         accumulatedPullX = 0f
+                        rawPullProgress = 0f
                         unstashedByPull = false
                     },
                 ) { change, dragAmount ->
@@ -1419,8 +1742,10 @@ private fun StashedMiniPlayerView(
                     if (unstashedByPull) return@detectDragGestures
                     val outwardDelta = if (isLeft) dragAmount.x else -dragAmount.x
                     accumulatedPullX = (accumulatedPullX + outwardDelta).coerceAtLeast(0f)
+                    rawPullProgress = (accumulatedPullX / pullUnstashThresholdPx).coerceIn(0f, 1f)
                     if (accumulatedPullX >= pullUnstashThresholdPx) {
                         unstashedByPull = true
+                        rawPullProgress = 0f
                         latestOnUnstash()
                     } else {
                         latestOnDrag(dragAmount.y)
@@ -1432,7 +1757,8 @@ private fun StashedMiniPlayerView(
     ) {
         MiniPlayerEdgeHandle(
             left = isLeft,
-            highlighted = false,
+            highlighted = animatedPullProgress > 0.35f,
+            isPlaying = isPlaying,
             accentColor = accentColor,
             modifier = Modifier.fillMaxSize(),
         )
@@ -1444,11 +1770,13 @@ private fun StashedMiniPlayerView(
 private fun MiniPlayerEdgeHandle(
     left: Boolean,
     highlighted: Boolean,
+    isPlaying: Boolean,
     accentColor: Color,
     modifier: Modifier = Modifier,
 ) {
     val outline = AppSurfaceTokens.onSurface().copy(alpha = if (highlighted) 0.28f else 0.14f)
     val gripColor = if (highlighted) accentColor else AppSurfaceTokens.onSurfaceSecondary()
+    val statusDotColor = if (isPlaying) accentColor else AppSurfaceTokens.onSurfaceSecondary().copy(alpha = 0.45f)
     Box(modifier) {
         AppSurface(
             modifier = Modifier
@@ -1460,12 +1788,19 @@ private fun MiniPlayerEdgeHandle(
             border = BorderStroke(0.8.dp, outline),
             shadowElevation = 3.dp,
         ) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(start = if (left) 6.dp else 0.dp, end = if (left) 0.dp else 6.dp),
-                contentAlignment = Alignment.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(4.dp)
+                        .clip(CircleShape)
+                        .background(statusDotColor),
+                )
                 AppIcon(
                     imageVector = if (left) Icons.Filled.ChevronRight else Icons.Filled.ChevronLeft,
                     contentDescription = null,
@@ -1473,6 +1808,65 @@ private fun MiniPlayerEdgeHandle(
                     modifier = Modifier.size(16.dp),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun MiniPlayerCircleControlButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    touchSize: androidx.compose.ui.unit.Dp = 40.dp,
+    badgeSize: androidx.compose.ui.unit.Dp = 30.dp,
+    containerAlpha: Float = 0.36f,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    AppIconButton(
+        onClick = onClick,
+        modifier = modifier.size(touchSize),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(badgeSize)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = containerAlpha))
+                .appDirectionalHairlineBorder(CircleShape, darkTheme = true),
+            contentAlignment = Alignment.Center,
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun MiniPlayerSeekFeedbackBadge(
+    seekDeltaSeconds: Int,
+    bottomPaddingDp: Int,
+    horizontalInsetDp: Int,
+    cornerRadiusDp: Int,
+    reduceMotion: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = seekDeltaSeconds != 0,
+        enter = if (reduceMotion) EnterTransition.None else fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.92f),
+        exit = if (reduceMotion) ExitTransition.None else fadeOut(tween(160)),
+        modifier = modifier.padding(end = horizontalInsetDp.dp, bottom = bottomPaddingDp.dp),
+    ) {
+        val label = if (seekDeltaSeconds > 0) "+${seekDeltaSeconds}s" else "${seekDeltaSeconds}s"
+        AppSurface(
+            shape = RoundedCornerShape(999.dp),
+            color = Color.Black.copy(alpha = 0.62f),
+            border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f)),
+        ) {
+            AppText(
+                text = label,
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp),
+            )
         }
     }
 }
@@ -1506,9 +1900,10 @@ private fun MiniPlayerTimeBadge(
     Row(
         modifier = modifier
             .padding(start = 10.dp, bottom = bottomPaddingDp.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color.Black.copy(alpha = 0.44f))
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color.Black.copy(alpha = 0.52f))
+            .appDirectionalHairlineBorder(RoundedCornerShape(999.dp), darkTheme = true)
+            .padding(horizontal = 7.dp, vertical = 2.5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -1522,9 +1917,10 @@ private fun MiniPlayerTimeBadge(
         }
         AppText(
             text = badgeText,
-            color = Color.White.copy(alpha = 0.92f),
+            color = Color.White.copy(alpha = 0.94f),
             fontSize = 10.sp,
             fontWeight = FontWeight.Medium,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
             maxLines = 1,
             softWrap = false,
         )

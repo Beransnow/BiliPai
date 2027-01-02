@@ -114,5 +114,66 @@ class MiniPlayerMediaControlPolicyTest {
         assertFalse(resolvePlayingStateAfterMediaControl(MediaControlType.PAUSE, playerIsPlaying = true))
         assertFalse(resolvePlayingStateAfterMediaControl(MediaControlType.PLAY_PAUSE, playerIsPlaying = true))
         assertTrue(resolvePlayingStateAfterMediaControl(MediaControlType.PLAY_PAUSE, playerIsPlaying = false))
+        assertTrue(resolvePlayingStateAfterMediaControl(MediaControlType.SEEK_FORWARD_10S, playerIsPlaying = true))
+        assertFalse(resolvePlayingStateAfterMediaControl(MediaControlType.SEEK_BACKWARD_10S, playerIsPlaying = false))
+    }
+
+    @Test
+    fun `pip action types include seek controls only for seekable vod`() {
+        assertEquals(
+            listOf(
+                MiniPlayerManager.ACTION_SEEK_BACKWARD_10S,
+                MiniPlayerManager.ACTION_PAUSE,
+                MiniPlayerManager.ACTION_SEEK_FORWARD_10S,
+            ),
+            resolvePipActionTypes(
+                isPlaying = true,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                isLiveMode = false,
+                isSeekable = true,
+            ),
+        )
+        assertEquals(
+            listOf(MiniPlayerManager.ACTION_PAUSE),
+            resolvePipActionTypes(
+                isPlaying = true,
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                isLiveMode = true,
+                isSeekable = true,
+            ),
+        )
+        assertEquals(
+            listOf(MiniPlayerManager.ACTION_PLAY),
+            resolvePipActionTypes(
+                isPlaying = false,
+                playWhenReady = false,
+                playbackState = Player.STATE_READY,
+                isLiveMode = false,
+                isSeekable = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `pip seek actions clamp position and ignore non-seekable streams`() {
+        assertEquals(MediaControlType.SEEK_BACKWARD_10S, resolveMediaControlType(MiniPlayerManager.ACTION_SEEK_BACKWARD_10S))
+        assertEquals(MediaControlType.SEEK_FORWARD_10S, resolveMediaControlType(MiniPlayerManager.ACTION_SEEK_FORWARD_10S))
+
+        val player = mockk<Player>(relaxed = true)
+        every { player.isCurrentMediaItemSeekable } returns true
+        every { player.duration } returns 60_000L
+        every { player.currentPosition } returns 4_000L
+
+        assertTrue(applyPlaybackMediaControlToPlayer(player, MediaControlType.SEEK_BACKWARD_10S))
+        verify(exactly = 1) { player.seekTo(0L) }
+
+        every { player.currentPosition } returns 55_000L
+        assertTrue(applyPlaybackMediaControlToPlayer(player, MediaControlType.SEEK_FORWARD_10S))
+        verify(exactly = 1) { player.seekTo(60_000L) }
+
+        every { player.isCurrentMediaItemSeekable } returns false
+        assertFalse(applyPlaybackMediaControlToPlayer(player, MediaControlType.SEEK_FORWARD_10S))
     }
 }

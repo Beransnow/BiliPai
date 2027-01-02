@@ -188,7 +188,7 @@
     <string name="vp_ov_diag_events">Diagnostic Events</string>
     <string name="vp_ov_follow_unknown">Loading</string>
     <string name="vp_ov_followed">Following</string>
-    <string name="vp_ov_follow_plus">+ Follow</string>
+    <string name="vp_ov_follow_plus">Follow</string>
     <string name="vp_ov_related_videos">Recommended</string>
     <string name="vp_ov_collection_list">Collection</string>
     <string name="vp_ov_up_videos">Videos</string>

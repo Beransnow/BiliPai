@@ -244,7 +244,7 @@ private fun SubtitleColorPreference(label: String, value: Int, onChange: (Int) -
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
         )
     }
-    if (editing) AlertDialog(
+    if (editing) com.android.purebilibili.core.ui.AppAlertDialog(
         onDismissRequest = { editing = false },
         title = { Text(label) },
         text = {

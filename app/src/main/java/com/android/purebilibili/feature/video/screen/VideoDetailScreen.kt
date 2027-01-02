@@ -1,6 +1,5 @@
 package com.android.purebilibili.feature.video.screen
 
-import android.content.pm.PackageManager
 import android.os.Build
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -21,7 +20,6 @@ import com.android.purebilibili.feature.video.rememberVideoDetailEntryCover
 import com.android.purebilibili.feature.video.player.MiniPlayerManager
 import com.android.purebilibili.feature.video.state.shouldReuseMiniPlayerAtEntry
 import com.android.purebilibili.feature.video.ui.components.LocalPlayerPipEntryAction
-import com.android.purebilibili.feature.video.ui.components.resolvePlayerPipEntryAction
 import com.android.purebilibili.feature.video.viewmodel.VideoPlaybackViewModel
 
 /**
@@ -150,29 +148,7 @@ internal fun VideoDetailScreen(
         }
     }
 
-    val miniPlayerMode by remember(context) {
-        SettingsManager.getMiniPlayerMode(context)
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(context) { SettingsManager.getMiniPlayerModeSync(context) }
-    )
-    val effectiveBackgroundPlayback by remember(context) {
-        SettingsManager.effectiveBackgroundPlayback(context)
-    }.collectAsStateWithLifecycle(
-        initialValue = remember(context) {
-            SettingsManager.getBackgroundPlaybackEnabledSync(context)
-        }
-    )
-    val systemPipSupported = remember(context) {
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
-    }
-    val pipEntryAction = remember(miniPlayerMode, effectiveBackgroundPlayback, systemPipSupported) {
-        resolvePlayerPipEntryAction(
-            mode = miniPlayerMode,
-            systemPipSupported = systemPipSupported,
-            backgroundPlaybackEnabled = effectiveBackgroundPlayback,
-        )
-    }
+    val pipEntryAction = com.android.purebilibili.feature.video.ui.components.rememberPlayerPipEntryAction()
     val viewModel: VideoPlaybackViewModel = viewModel()
     val takePreparedPlayer = remember(pending) { pending?.let { it::take } }
     val visualWorkAllowed = LocalVisualWorkAllowed.current && isVisible && !keepLoadedContentForBackPreview

@@ -104,6 +104,7 @@ internal enum class PortraitMoreMenuEntry(override val id: String, override val 
     HEATMAP("heatmap", "高能进度条"),
     RELATED("related", "相关推荐"),
     AI_SUMMARY("ai_summary", "AI 总结"),
+    AI_ASSISTANT("ai_assistant", "AI 助手"),
     LANDSCAPE("landscape", "横屏播放"),
     CAST("cast", "投屏"),
     PIP("pip", "画中画"),
@@ -146,6 +147,7 @@ internal fun PlayerMenuEntry.localizedTitle(): String {
                 PortraitMoreMenuEntry.HEATMAP -> com.android.purebilibili.R.string.w9v_entry_heatmap
                 PortraitMoreMenuEntry.RELATED -> com.android.purebilibili.R.string.w9v_entry_related
                 PortraitMoreMenuEntry.AI_SUMMARY -> com.android.purebilibili.R.string.w9v_entry_ai_summary
+                PortraitMoreMenuEntry.AI_ASSISTANT -> com.android.purebilibili.R.string.w9v_entry_ai_assistant
                 PortraitMoreMenuEntry.LANDSCAPE -> com.android.purebilibili.R.string.w9v_entry_landscape
                 PortraitMoreMenuEntry.CAST -> com.android.purebilibili.R.string.w9v_entry_cast
                 PortraitMoreMenuEntry.PIP -> if (

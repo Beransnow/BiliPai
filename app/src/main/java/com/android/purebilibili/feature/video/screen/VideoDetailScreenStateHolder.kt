@@ -272,9 +272,7 @@ import com.android.purebilibili.core.util.CardPositionManager
 import com.android.purebilibili.core.util.FormatUtils
 import com.android.purebilibili.core.util.applyPlayerRequestedOrientation
 import com.android.purebilibili.core.util.restoreSeamlessRotationAnimationIfSupported
-import com.android.purebilibili.core.util.isPictureInPicturePermissionGranted
 import com.android.purebilibili.core.util.layoutHinges
-import com.android.purebilibili.core.util.openPictureInPictureSettings
 import com.android.purebilibili.core.util.resolveSafeAndroidPipRational
 import com.android.purebilibili.core.util.resolvePlayerWindowOrientationPolicy
 import com.android.purebilibili.feature.video.ui.overlay.VideoMiniPlayerMotion
@@ -608,11 +606,19 @@ internal fun VideoDetailScreenStateHolder(
         frozenTransitionSourceCornerDp
             ?: resolveVideoSharedTransitionSourceCornerDp(sourceRouteForSharedElement)
     }
-    val autoPlayOnOpenEnabledState = remember(context) {
+    val autoPlaySettingEnabledState = remember(context) {
         com.android.purebilibili.core.store.SettingsManager.getClickToPlay(context)
     }.collectAsStateWithLifecycle(
             initialValue = remember(context) { com.android.purebilibili.core.store.SettingsManager.getClickToPlaySync(context) }
         )
+    var hasInitiatedInPageAutoPlay by remember(bvid) {
+        mutableStateOf(initialAutoPlayFromRoute == true)
+    }
+    val autoPlayOnOpenEnabledState = remember(autoPlaySettingEnabledState, initialAutoPlayFromRoute) {
+        derivedStateOf {
+            initialAutoPlayFromRoute ?: autoPlaySettingEnabledState.value
+        }
+    }
     val autoPlayOnOpenEnabled by autoPlayOnOpenEnabledState
     val videoSharedPlaybackIntent = remember(autoPlayOnOpenEnabled, startAudioFromRoute) {
         resolveVideoSharedTransitionPlaybackIntent(
@@ -700,26 +706,31 @@ internal fun VideoDetailScreenStateHolder(
     val detailSnackbarHostState = remember { SnackbarHostState() }
     val favoriteFeedbackScope = rememberCoroutineScope()
     val favoriteFeedbackVisible = rememberUpdatedState(isVisible && !keepLoadedContentForBackPreview)
-    val quickSaveFavorite = remember(viewModel, engagementViewModel) {
+    val quickSaveFavorite = remember(viewModel, engagementViewModel, context) {
         {
             engagementViewModel.quickSaveFavorite { subject, accountSession ->
                 favoriteFeedbackScope.launch {
                     if (!favoriteFeedbackVisible.value || subjectSnapshotState.value != subject ||
                         !com.android.purebilibili.feature.video.viewmodel.matchesVideoEngagementAccount(accountSession)
                     ) return@launch
-                    detailSnackbarHostState.currentSnackbarData?.dismiss()
-                    val result = detailSnackbarHostState.showSnackbar(
+                    com.android.purebilibili.core.ui.AppStatusPillBus.showOrToast(
+                        context = context,
                         message = "已收藏到默认收藏夹",
-                        actionLabel = "更改",
-                        duration = SnackbarDuration.Short,
+                        kind = com.android.purebilibili.core.ui.AppStatusPillKind.SUCCESS,
+                        action = com.android.purebilibili.core.ui.AppStatusPillAction(
+                            label = "更改",
+                            onClick = {
+                                if (favoriteFeedbackVisible.value &&
+                                    subjectSnapshotState.value == subject &&
+                                    engagementViewModel.uiState.value.isFavorited &&
+                                    com.android.purebilibili.feature.video.viewmodel.matchesVideoEngagementAccount(accountSession)
+                                ) {
+                                    viewModel.showFavoriteFolderDialog(requestedAid = subject.aid)
+                                }
+                            },
+                        ),
+                        replaceKey = "video_quick_favorite",
                     )
-                    if (result == SnackbarResult.ActionPerformed && favoriteFeedbackVisible.value &&
-                        subjectSnapshotState.value == subject &&
-                        engagementViewModel.uiState.value.isFavorited &&
-                        com.android.purebilibili.feature.video.viewmodel.matchesVideoEngagementAccount(accountSession)
-                    ) {
-                        viewModel.showFavoriteFolderDialog(requestedAid = subject.aid)
-                    }
                 }
             }
         }
@@ -735,7 +746,13 @@ internal fun VideoDetailScreenStateHolder(
         }
     }
     val playbackActions = remember(viewModel, engagementViewModel, context, presentationState) {
-        createVideoDetailPlaybackActions(viewModel, engagementViewModel, presentationState, context)
+        createVideoDetailPlaybackActions(
+            viewModel = viewModel,
+            engagementViewModel = engagementViewModel,
+            presentationState = presentationState,
+            context = context,
+            onInitiateInPageAutoPlay = { hasInitiatedInPageAutoPlay = true },
+        )
     }
     val engagementActions = remember(engagementViewModel, viewModel) {
         VideoDetailEngagementActions(
@@ -932,12 +949,31 @@ internal fun VideoDetailScreenStateHolder(
             )
         }
     }
+    val hasCachedUiStateForMiniPlayerReuse = remember(
+        currentBvid,
+        playbackTargetCid,
+        reuseFromMiniPlayerAtEntry,
+        miniPlayerManager,
+    ) {
+        if (!reuseFromMiniPlayerAtEntry) {
+            false
+        } else {
+            val cached = miniPlayerManager?.consumeCachedUiState()
+            cached != null && com.android.purebilibili.feature.video.state.shouldRestoreCachedUiState(
+                cachedBvid = cached.info.bvid,
+                cachedCid = cached.info.cid,
+                requestBvid = currentBvid,
+                requestCid = playbackTargetCid,
+            )
+        }
+    }
     val deferVideoDetailEntryContent = shouldDeferVideoDetailContentUntilEntryTransitionFinished(
         transitionEnabled = transitionEnabled,
         detailShellSharedBoundsEnabled = detailShellSharedBoundsEnabledForEntry ||
             shellSharedBoundsLikely,
         isReturningFromDetail = isReturningFromDetail,
         hasNavigationTransitionScope = entryNavigationTransitionScope != null,
+        reuseFromMiniPlayerWithCachedState = hasCachedUiStateForMiniPlayerReuse,
     )
     val entryTransitionFinished = rememberVideoDetailEntryTransitionFinished(
         deferLoad = deferVideoDetailEntryContent,
@@ -981,6 +1017,9 @@ internal fun VideoDetailScreenStateHolder(
     ) {
         val normalizedBvid = targetBvid.trim()
         if (normalizedBvid.isBlank()) return
+        if (autoPlay) {
+            hasInitiatedInPageAutoPlay = true
+        }
         val safeCid = targetCid.coerceAtLeast(0L)
         val success = uiState as? VideoPlaybackUiState.Success
         if (success?.info?.bvid == normalizedBvid && (safeCid <= 0L || success.info.cid == safeCid)) {
@@ -1033,6 +1072,7 @@ internal fun VideoDetailScreenStateHolder(
     // 导航 lambda 需要读到「点击那刻」的全屏状态与切集轴向，而 isFullscreenMode 在下方才计算，
     // 用 state 桥接（由下方 LaunchedEffect 同步）。
     val relatedNavStartInFullscreen = remember { mutableStateOf(false) }
+    val relatedNavIsPlaying = remember { mutableStateOf(false) }
     val relatedNavSwitchAxis = remember {
         mutableStateOf(com.android.purebilibili.feature.video.ui.section.PlayerMediaSwitchAxis.Horizontal)
     }
@@ -1069,16 +1109,30 @@ internal fun VideoDetailScreenStateHolder(
                 "VideoDetailScreen",
                 "navigateToRelatedVideo: current=${success?.info?.bvid ?: "unknown"} target=$targetBvid explicitCid=$explicitCid resolvedCid=$resolvedCid"
             )
+            val externalPlaylistItems = if (PlaylistManager.isExternalPlaylist.value) {
+                PlaylistManager.playlist.value
+            } else {
+                emptyList()
+            }
             if (
                 shouldSwitchCollectionVideoInsideCurrentDetailPage(
                     targetBvid = targetBvid,
                     currentBvid = success?.info?.bvid ?: currentBvid,
                     ugcSeason = success?.info?.ugc_season,
                     fromRecommendation = options?.getBoolean(VIDEO_NAV_FROM_RECOMMENDATION_KEY) == true,
+                    externalPlaylistBvids = externalPlaylistItems.map { it.bvid },
                 )
             ) {
                 relatedCommit.invalidate()
                 miniPlayerManager?.isNavigatingToVideo = false
+                if (externalPlaylistItems.isNotEmpty()) {
+                    val matchedIndex = externalPlaylistItems.indexOfFirst { item ->
+                        item.bvid == targetBvid && (resolvedCid <= 0L || item.cid == resolvedCid)
+                    }.takeIf { it >= 0 } ?: externalPlaylistItems.indexOfFirst { it.bvid == targetBvid }
+                    if (matchedIndex >= 0) {
+                        PlaylistManager.playAt(matchedIndex)
+                    }
+                }
                 switchVideoInCurrentDetailPage(
                     targetBvid = targetBvid,
                     targetCid = resolvedCid,
@@ -1095,9 +1149,10 @@ internal fun VideoDetailScreenStateHolder(
                     val recommendation = options?.getBoolean(VIDEO_NAV_FROM_RECOMMENDATION_KEY) == true
                     val parentBvid = success?.info?.bvid ?: currentBvid
                     val explicitSwitchDirection = resolveVideoNavigationSwitchDirection(options)
+                    val hasExplicitStep = options?.containsKey(VIDEO_NAV_FORWARD_KEY) == true
                     val resolvedNavSwitchDirection = when {
                         explicitSwitchDirection.isNotEmpty() -> explicitSwitchDirection
-                        options?.containsKey(VIDEO_NAV_FORWARD_KEY) == true ->
+                        hasExplicitStep ->
                             com.android.purebilibili.feature.video.ui.section.resolveSwitchDirection(
                                 playbackStep(options.getBoolean(VIDEO_NAV_FORWARD_KEY)),
                                 relatedNavSwitchAxis.value,
@@ -1109,6 +1164,11 @@ internal fun VideoDetailScreenStateHolder(
                             ).wireValue
                         else -> ""
                     }
+                    val navAutoPlay = resolveRelatedNavigationAutoPlayOverride(
+                        hasExplicitStep = hasExplicitStep,
+                        isFullscreen = relatedNavStartInFullscreen.value,
+                        isActivelyPlaying = relatedNavIsPlaying.value,
+                    )
                     // 全屏中跳下一个视频：新详情页继承全屏意图与目标封面，避免中途掉出全屏、
                     // 也避免首帧前无封面承接。同页切集由上面的分支处理，不受这里影响。
                     val navOptions = buildVideoNavigationOptions(
@@ -1125,6 +1185,7 @@ internal fun VideoDetailScreenStateHolder(
                         // 让新详情页首帧直接进入正确布局，不再先铺横屏。
                         isVertical = VideoRepository.getCachedVerticalFlag(targetBvid),
                         switchDirection = resolvedNavSwitchDirection.takeIf { it.isNotEmpty() },
+                        autoPlay = navAutoPlay,
                     )
 
                     // 离线、鉴权取消或请求过期时不会提交，原页继续播放并保留弹幕与滚动状态。
@@ -1961,7 +2022,8 @@ internal fun VideoDetailScreenStateHolder(
     )
     val playbackFlags = rememberDetailPlaybackFlags(playerState.player)
     val isVideoPlaying = playbackFlags.playing
-    LaunchedEffect(currentBvid, isVideoPlaying) {
+    LaunchedEffect(currentBvid, isVideoPlaying, playbackFlags.playWhenReady) {
+        relatedNavIsPlaying.value = isVideoPlaying || playbackFlags.playWhenReady
         if (isVideoPlaying) {
             hasStartedCurrentVideoPlayback = true
         }
@@ -2968,6 +3030,7 @@ internal fun VideoDetailScreenStateHolder(
     val videoPlayerSectionTarget = remember(
         bvid, coverUrl, outputSwitch, advance,
         pendingInPageSwitchCoverUrl, targetInfo?.ugc_season, targetInfo?.pic,
+        initialAutoPlayFromRoute, hasInitiatedInPageAutoPlay,
     ) {
         val seasonCover = resolveUgcSeasonEpisodeCoverUrl(
             ugcSeason = targetInfo?.ugc_season,
@@ -2985,7 +3048,10 @@ internal fun VideoDetailScreenStateHolder(
                 seasonCover,
                 targetInfo?.pic.orEmpty(),
             ).firstOrNull { it.isNotBlank() }.orEmpty(),
-        ).copy(switchKind = outputSwitch.kind)
+        ).copy(
+            switchKind = outputSwitch.kind,
+            autoPlayOverride = if (initialAutoPlayFromRoute == true || hasInitiatedInPageAutoPlay) true else null,
+        )
     }
     val shouldSuppressSubtitleOverlay = suppressOverlayControlsForReturn || (
         useSharedPortraitPlayer &&
@@ -4031,8 +4097,15 @@ internal fun VideoDetailScreenStateHolder(
     }
     VideoDetailPipPermissionDialog(playerHandlesAndQueue.showPipPermissionDialog)
     val relatedReadingPosition = remember(currentBvid) { RelatedReadingPosition() }
+    val aiAssistantState = rememberVideoDetailAiAssistantState(
+        bvid = (uiState as? VideoPlaybackUiState.Success)?.info?.bvid ?: currentBvid,
+        cid = (uiState as? VideoPlaybackUiState.Success)?.info?.cid ?: cid,
+        viewModel = viewModel,
+        playbackActions = playbackActions,
+    )
     VideoDetailRelatedCardLayoutProvider(homeSettingsState = detailSettingsState.homeSettingsHandle) {
     androidx.compose.runtime.CompositionLocalProvider(
+        com.android.purebilibili.feature.video.companion.LocalVideoAiAssistantBridge provides aiAssistantState.bridge,
         LocalIntroReadingPosition provides rememberIntroReadingPosition(currentBvid),
         LocalRelatedReadingPosition provides relatedReadingPosition,
         LocalPlaybackResumeFeedback provides playbackEventState,
@@ -4089,8 +4162,49 @@ internal fun VideoDetailScreenStateHolder(
         mainContent = routeSheetMainContent,
         overlayContent = routeSheetOverlayContent,
     )
+    com.android.purebilibili.feature.video.companion.VideoCompanionOverlayHost(
+        handle = aiAssistantState.hostHandle,
+        onOpenOfficialSummary = {},
+    )
     }
     }
+    }
+}
+
+@androidx.compose.runtime.Stable
+private class VideoDetailAiAssistantState(
+    val hostHandle: com.android.purebilibili.feature.video.companion.VideoCompanionHostHandle,
+    val bridge: com.android.purebilibili.feature.video.companion.VideoAiAssistantBridge,
+)
+
+@Composable
+private fun rememberVideoDetailAiAssistantState(
+    bvid: String,
+    cid: Long,
+    viewModel: VideoPlaybackViewModel,
+    playbackActions: VideoDetailPlaybackActions,
+): VideoDetailAiAssistantState {
+    val companionHost = com.android.purebilibili.feature.video.companion.rememberVideoCompanionHostHandle(
+        bvid = bvid,
+        cid = cid,
+        videoNoteState = com.android.purebilibili.feature.video.note.VideoNoteUiState(),
+        captureSnapshot = playbackActions.captureVideoCompanionSnapshot,
+        hasActivePlayer = playbackActions.hasActiveCompanionPlayer,
+        seekToPositionMs = playbackActions.seekTo,
+        appendBlocksToDraft = playbackActions.appendCompanionBlocksToVideoNoteDraft,
+        captureFrame = playbackActions.captureVideoCompanionFrame,
+        hasOfficialChapters = viewModel::hasOfficialOrExternalChaptersForCurrentVideo,
+        applyAiChaptersToPlayer = viewModel::applyAiGeneratedChapters,
+    )
+    val aiBridge = com.android.purebilibili.feature.video.companion.rememberVideoAiAssistantBridge(
+        handle = companionHost,
+        aiChapterState = viewModel.aiChapterState,
+        onGenerateAiChapters = viewModel::generateAiChaptersForCurrentVideo,
+        onCancelAiChapters = viewModel::cancelAiChapterGeneration,
+        onClearAiChapters = viewModel::clearAiGeneratedChapters,
+    )
+    return remember(companionHost, aiBridge) {
+        VideoDetailAiAssistantState(hostHandle = companionHost, bridge = aiBridge)
     }
 }
 
@@ -5185,62 +5299,27 @@ private fun enterVideoDetailSystemPip(
     videoPlayerBounds: State<android.graphics.Rect?>,
     showPipPermissionDialog: MutableState<Boolean>,
 ) {
-    fun reportSystemPipEntryFailure() {
-        if (isPictureInPicturePermissionGranted(context)) {
-            AppStatusPillBus.showOrToast(context, context.getString(R.string.w10v_pip_temp_unavail))
-        } else {
-            showPipPermissionDialog.value = true
-        }
-    }
-
-    val hostActivity = activity ?: return
-    if (hostActivity.isInPictureInPictureMode) return
-    if (!hostActivity.packageManager.hasSystemFeature(
-            android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE
-        )
-    ) {
-        AppStatusPillBus.showOrToast(context, context.getString(R.string.w10v_pip_unsupported))
-        return
-    }
-
     val mini = miniPlayerManager ?: MiniPlayerManager.getInstance(context)
-    try {
-        val params = android.app.PictureInPictureParams.Builder()
-            .setAspectRatio(
-                resolveSafeAndroidPipRational(
-                    videoWidth = player.videoSize.width,
-                    videoHeight = player.videoSize.height,
-                )
+    val result = com.android.purebilibili.feature.video.player.requestSystemPictureInPicture(
+        activity = activity,
+        context = context,
+        miniPlayerManager = mini,
+        player = player,
+        sourceRectHint = videoPlayerBounds.value,
+        autoEnterEnabled = player.isPlaying && mini.shouldEnterPip(),
+        onBeforeEnter = {
+            com.android.purebilibili.core.util.AnalyticsHelper.logPictureInPicture(
+                videoId = currentBvid,
+                action = "enter_system_pip",
             )
-            .setActions(buildPipPlaybackRemoteActions(context, player))
-            .apply {
-                videoPlayerBounds.value?.takeUnless { it.isEmpty }?.let(::setSourceRectHint)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    setAutoEnterEnabled(player.isPlaying && mini.shouldEnterPip())
-                    setSeamlessResizeEnabled(true)
-                }
-            }
-            .build()
-
-        com.android.purebilibili.core.util.AnalyticsHelper.logPictureInPicture(
-            videoId = currentBvid,
-            action = "enter_system_pip",
-        )
-        mini.updatePlaybackRoutePipRequest(true)
-        if (!hostActivity.enterPictureInPictureMode(params)) {
-            mini.updatePlaybackRoutePipRequest(false)
-            reportSystemPipEntryFailure()
-        }
-    } catch (_: IllegalStateException) {
-        mini.updatePlaybackRoutePipRequest(false)
-        reportSystemPipEntryFailure()
-    } catch (_: IllegalArgumentException) {
-        mini.updatePlaybackRoutePipRequest(false)
-        AppStatusPillBus.showOrToast(context, context.getString(R.string.w10v_pip_params_unsupported))
-    } catch (_: SecurityException) {
-        mini.updatePlaybackRoutePipRequest(false)
-        reportSystemPipEntryFailure()
-    }
+        },
+    )
+    com.android.purebilibili.feature.video.player.handleSystemPipEntryFailure(
+        result = result,
+        context = context,
+        onShowPermissionDialog = { showPipPermissionDialog.value = true },
+        onShowFeedback = { message -> AppStatusPillBus.showOrToast(context, message) },
+    )
 }
 
 private fun changeVideoDetailFullscreen(
@@ -5575,42 +5654,10 @@ private fun VideoDetailPlaybackMetadataEffect(
 
 @Composable
 private fun VideoDetailPipPermissionDialog(showPipPermissionDialog: MutableState<Boolean>) {
-    val context = LocalContext.current
-    if (showPipPermissionDialog.value) {
-        AppAlertDialog(
-            onDismissRequest = { showPipPermissionDialog.value = false },
-            title = {
-                AppText(
-                    context.getString(R.string.pb_pip_perm_title),
-                    color = AppContentColors.primaryText(),
-                )
-            },
-            text = {
-                AppText(
-                    context.getString(R.string.pb_pip_perm_message),
-                    color = AppContentColors.secondaryText(),
-                )
-            },
-            confirmButton = {
-                AppDialogAction(
-                    onClick = {
-                        showPipPermissionDialog.value = false
-                        openPictureInPictureSettings(context)
-                    }
-                ) {
-                    AppText(context.getString(R.string.pb_pip_perm_go_settings))
-                }
-            },
-            dismissButton = {
-                AppDialogAction(onClick = { showPipPermissionDialog.value = false }) {
-                    AppText(
-                        context.getString(R.string.pb_pip_perm_later),
-                        color = AppContentColors.secondaryText(),
-                    )
-                }
-            },
-        )
-    }
+    com.android.purebilibili.feature.video.player.SystemPipPermissionDialog(
+        visible = showPipPermissionDialog.value,
+        onDismiss = { showPipPermissionDialog.value = false },
+    )
 }
 
 private fun createVideoDetailPlaybackActions(
@@ -5618,9 +5665,13 @@ private fun createVideoDetailPlaybackActions(
     engagementViewModel: VideoEngagementViewModel,
     presentationState: VideoDetailPresentationState,
     context: Context,
+    onInitiateInPageAutoPlay: () -> Unit = {},
 ): VideoDetailPlaybackActions = VideoDetailPlaybackActions(
     resolveNextWatch = viewModel::resolveNextWatchSuggestion,
-    playNextWatch = viewModel::playNextWatchSuggestion,
+    playNextWatch = { suggestion ->
+        onInitiateInPageAutoPlay()
+        viewModel.playNextWatchSuggestion(suggestion)
+    },
     playbackEnds = viewModel.playbackEnds,
     changeQuality = viewModel::changeQuality,
     reloadVideo = viewModel::reloadVideo,
@@ -5630,9 +5681,18 @@ private fun createVideoDetailPlaybackActions(
     probeCdnCandidates = viewModel::probeCurrentCdnCandidates,
     setAudioMode = viewModel::setAudioMode,
     setSleepTimer = viewModel::setSleepTimer,
-    switchPage = viewModel::switchPage,
-    switchPageWithIntent = { index, kind -> viewModel.switchPageWithIntent(index, kind) },
-    jumpToLastPlayedPart = viewModel::jumpToLastPlayedPart,
+    switchPage = { index ->
+        onInitiateInPageAutoPlay()
+        viewModel.switchPage(index)
+    },
+    switchPageWithIntent = { index, kind ->
+        onInitiateInPageAutoPlay()
+        viewModel.switchPageWithIntent(index, kind)
+    },
+    jumpToLastPlayedPart = {
+        onInitiateInPageAutoPlay()
+        viewModel.jumpToLastPlayedPart()
+    },
     dismissPartResumeNotice = viewModel::dismissPartResumeNotice,
     openDownloadDialog = viewModel::openDownloadDialog,
     showDanmakuSendDialog = viewModel::showDanmakuSendDialog,
@@ -6128,11 +6188,14 @@ private fun rememberVideoDetailPlayerHandlesAndQueueState(
 private class DetailPlaybackFlags(player: Player) {
     var playing by mutableStateOf(player.isPlaying)
         private set
+    var playWhenReady by mutableStateOf(player.playWhenReady)
+        private set
     var pausedForCollapse by mutableStateOf(resolveIsPlaybackPausedForCollapse(player.playWhenReady, player.playbackState))
         private set
 
     fun sync(player: Player) {
         playing = player.isPlaying
+        playWhenReady = player.playWhenReady
         pausedForCollapse = resolveIsPlaybackPausedForCollapse(player.playWhenReady, player.playbackState)
     }
 }

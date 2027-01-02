@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.ui.Alignment
 import com.android.purebilibili.core.ui.components.AppTextButton
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +29,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -39,9 +41,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.android.purebilibili.core.ui.AppModalBottomSheet
 import com.android.purebilibili.core.ui.AppSpacingTokens
 import com.android.purebilibili.core.ui.components.AppButton
+import com.android.purebilibili.core.ui.components.AppCircularProgressIndicator
 import com.android.purebilibili.core.ui.components.AppListItem
 import com.android.purebilibili.core.ui.components.AppText
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.res.stringResource
 import com.android.purebilibili.R
 
@@ -102,7 +107,10 @@ internal fun VideoShareMoreTargetsSheet(
     val isLandscape = isLandscapeVideoShare()
     val maxListHeight = (LocalConfiguration.current.screenHeightDp - 220).coerceIn(160, 440).dp
     val mimeType = shareMedia?.mimeType ?: "text/plain"
-    val targets = remember(context, mimeType) { findVideoShareAppTargets(context, mimeType) }
+    val targetsState by produceState<List<VideoShareAppTarget>?>(initialValue = null, context, mimeType) {
+        value = withContext(Dispatchers.IO) { findVideoShareAppTargets(context, mimeType) }
+    }
+    val targets = targetsState.orEmpty()
     var openingTarget by remember { mutableStateOf(false) }
 
     AppModalBottomSheet(
@@ -154,7 +162,18 @@ internal fun VideoShareMoreTargetsSheet(
                         },
                     )
                 }
-                if (targets.isEmpty()) item { AppText(stringResource(R.string.w10b_no_share_targets)) }
+                if (targetsState == null) {
+                    item(key = "loading") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AppCircularProgressIndicator()
+                        }
+                    }
+                } else if (targets.isEmpty()) {
+                    item(key = "empty") { AppText(stringResource(R.string.w10b_no_share_targets)) }
+                }
             }
             AppButton(
                 onClick = {

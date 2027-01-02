@@ -486,7 +486,7 @@
     <string name="w10v_likes_received">Likes</string>
     <string name="w10v_follow_recheck_follow">Recheck status and follow</string>
     <string name="w10v_follow_pending">Pending</string>
-    <string name="w10v_follow_plus">+ Follow</string>
+    <string name="w10v_follow_plus">Follow</string>
     <string name="w10v_enter_space">Visit channel</string>
     <string name="w10v_today">Today</string>
     <string name="w10v_yesterday">Yesterday</string>

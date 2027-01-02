@@ -593,9 +593,8 @@ class VideoEngagementViewModel(
                                 isDisliked = if (liked) false else current.isDisliked,
                                 likeCount = (current.likeCount + if (liked == current.isLiked) 0 else if (liked) 1 else -1)
                                     .coerceAtLeast(0),
-                                likeBurstVisible = liked,
+                                likeBurstVisible = false,
                                 actionIndicator = null,
-                                likeBurstId = if (liked) current.likeBurstId + 1 else current.likeBurstId
                             )
                         }
                         onResult?.invoke(liked)
@@ -647,8 +646,7 @@ class VideoEngagementViewModel(
                             if (!isCurrent(state, session)) current else current.copy(
                                 isDisliked = disliked,
                                 likeBurstVisible = false,
-                                actionIndicator = if (disliked) VideoActionIndicator.DISLIKE else null,
-                                actionIndicatorId = if (disliked) current.actionIndicatorId + 1 else current.actionIndicatorId,
+                                actionIndicator = null,
                                 isLiked = if (disliked) false else current.isLiked,
                                 likeCount = if (disliked && current.isLiked) (current.likeCount - 1).coerceAtLeast(0)
                                     else current.likeCount,

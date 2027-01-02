@@ -9,7 +9,15 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.widget.ImageView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -76,10 +84,18 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.android.purebilibili.core.ui.AppModalBottomSheet
+import com.android.purebilibili.core.ui.LocalComponentMotionEnabled
+import com.android.purebilibili.core.ui.LocalNavigationBackHandler
+import com.android.purebilibili.core.ui.LocalSystemReduceMotion
+import com.android.purebilibili.core.ui.ModalWindowBackHandler
 import com.android.purebilibili.core.ui.isMiuixNonGlassEnabled
+import com.android.purebilibili.core.ui.motion.AppMotionTokens
+import com.android.purebilibili.feature.share.ContentDynamicShareContent
+import com.android.purebilibili.feature.share.ContentMessageShareContent
 import com.android.purebilibili.core.ui.components.AppNativeSegmentedControl
 import com.android.purebilibili.core.ui.components.AppSegmentOption
 import com.android.purebilibili.core.ui.components.AppCheckbox
@@ -97,6 +113,12 @@ import com.android.purebilibili.core.ui.components.AppGlassMenuSource
 import androidx.compose.ui.res.stringResource
 import com.android.purebilibili.R
 import com.android.purebilibili.core.ui.AppStatusPillBus
+
+private enum class VideoShareSheetStep {
+    MAIN,
+    DYNAMIC,
+    FRIENDS,
+}
 
 @Composable
 internal fun VideoShareSheetHost(
@@ -133,8 +155,8 @@ internal fun VideoShareSheet(
     var sharingTarget by remember { mutableStateOf<VideoShareTarget?>(null) }
     var savingCardToGallery by remember { mutableStateOf(false) }
     var switchingSheet by remember { mutableStateOf(false) }
-    var showFollowingPicker by remember { mutableStateOf(false) }
-    var showDynamicComposer by remember { mutableStateOf(false) }
+    var activeStep by remember(sourcePayload.bvid, sourcePayload.page) { mutableStateOf(VideoShareSheetStep.MAIN) }
+    var subStepBusy by remember(sourcePayload.bvid, sourcePayload.page) { mutableStateOf(false) }
     var showMoreTargets by remember { mutableStateOf(false) }
     var moreShareMedia by remember { mutableStateOf<VideoShareCoverFile?>(null) }
     var shareStyle by remember { mutableStateOf(VideoShareStyle.LINK) }
@@ -210,21 +232,6 @@ internal fun VideoShareSheet(
         )
     )
 
-    if (showDynamicComposer) {
-        VideoShareToDynamicDialog(payload = effectivePayload, onDismiss = onDismiss)
-        return
-    }
-    if (showFollowingPicker) {
-        VideoShareToFollowingDialog(
-            payload = effectivePayload,
-            onDismiss = onDismiss,
-            onSuccess = { count ->
-                if (count > 0) VideoShareFeedbackEvents.prepared(payload.bvid)
-                com.android.purebilibili.core.ui.AppStatusPillBus.success(context.getString(R.string.w10b_sent_to_friends_fmt, count))
-            },
-        )
-        return
-    }
     if (showMoreTargets) {
         VideoShareMoreTargetsSheet(
             shareMedia = moreShareMedia,
@@ -267,24 +274,93 @@ internal fun VideoShareSheet(
         )
     }
 
+    val reducedMotion = LocalSystemReduceMotion.current || !LocalComponentMotionEnabled.current
+    val spatialOffsetSpec = AppMotionTokens.spatialStandardSpec<IntOffset>()
+    val effectsSpec = AppMotionTokens.effectsSpec<Float>()
+    val inSubStep = activeStep != VideoShareSheetStep.MAIN
+
     AppModalBottomSheet(
-        onDismissRequest = { if (actionsEnabled) onDismiss() },
+        onDismissRequest = { if (actionsEnabled && !subStepBusy) onDismiss() },
         modifier = modifier,
         presentationOverride = videoSharePresentation(isLandscape),
         sheetState = sheetState,
+        dismissOnBackPress = !inSubStep && actionsEnabled && !subStepBusy,
         dragHandle = if (isLandscape) null else ({ BottomSheetDefaults.DragHandle() }),
     ) {
-        Column(
+        ModalWindowBackHandler(
+            enabled = inSubStep && !subStepBusy,
+            predictive = false,
+            onStarted = {},
+            onProgress = {},
+            onCancelled = {},
+            onCompleted = { activeStep = VideoShareSheetStep.MAIN },
+        )
+        LocalNavigationBackHandler(
+            enabled = inSubStep && !subStepBusy && Build.VERSION.SDK_INT < 33,
+            onBackCompleted = { activeStep = VideoShareSheetStep.MAIN },
+        )
+        AnimatedContent(
+            targetState = activeStep,
+            contentKey = { it },
             modifier = Modifier
                 .fillMaxWidth()
                 .then(
                     if (isLandscape) {
                         Modifier.fillMaxHeight()
+                    } else if (reducedMotion) {
+                        Modifier
                     } else {
-                        Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp)
+                        Modifier.animateContentSize(animationSpec = AppMotionTokens.spatialStandardSpec())
                     },
                 ),
-        ) {
+            transitionSpec = {
+                if (reducedMotion) {
+                    fadeIn(effectsSpec) togetherWith fadeOut(effectsSpec)
+                } else if (targetState != VideoShareSheetStep.MAIN) {
+                    (slideInHorizontally(spatialOffsetSpec) { it / 6 } + fadeIn(effectsSpec)) togetherWith
+                        (slideOutHorizontally(spatialOffsetSpec) { -it / 8 } + fadeOut(effectsSpec))
+                } else {
+                    (slideInHorizontally(spatialOffsetSpec) { -it / 6 } + fadeIn(effectsSpec)) togetherWith
+                        (slideOutHorizontally(spatialOffsetSpec) { it / 8 } + fadeOut(effectsSpec))
+                }
+            },
+            label = "videoShareSheetStepTransition",
+        ) { step ->
+            when (step) {
+                VideoShareSheetStep.DYNAMIC -> {
+                    ContentDynamicShareContent(
+                        payload = effectivePayload.asContentSharePayload(),
+                        isSideSheet = isLandscape,
+                        onDismiss = onDismiss,
+                        onBack = { activeStep = VideoShareSheetStep.MAIN },
+                        onBusyChange = { subStepBusy = it },
+                        onSuccess = { VideoShareFeedbackEvents.prepared(payload.bvid) },
+                    )
+                }
+                VideoShareSheetStep.FRIENDS -> {
+                    ContentMessageShareContent(
+                        payload = effectivePayload.asContentSharePayload(),
+                        isSideSheet = isLandscape,
+                        onDismiss = onDismiss,
+                        onBack = { activeStep = VideoShareSheetStep.MAIN },
+                        onBusyChange = { subStepBusy = it },
+                        onSuccess = { count ->
+                            if (count > 0) VideoShareFeedbackEvents.prepared(payload.bvid)
+                            AppStatusPillBus.success(context.getString(R.string.w10b_sent_to_friends_fmt, count))
+                        },
+                    )
+                }
+                VideoShareSheetStep.MAIN -> Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isLandscape) {
+                                Modifier.fillMaxHeight()
+                            } else {
+                                Modifier.heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp)
+                            },
+                        ),
+                ) {
             // 顶栏：左侧标题 + 右侧紧凑「链接 / 卡片」模式切换（横屏补充关闭按钮）
             Row(
                 modifier = Modifier
@@ -360,18 +436,10 @@ internal fun VideoShareSheet(
                                         AppStatusPillBus.showOrToast(context, context.getString(R.string.w10b_login_before_share_dynamic))
                                         return@appActionWithFeedback
                                     }
-                                    switchingSheet = true
-                                    shareScope.launch {
-                                        hideSharePanel()
-                                        showDynamicComposer = true
-                                    }
+                                    activeStep = VideoShareSheetStep.DYNAMIC
                                 }
                                 VideoShareTarget.BILIBILI_FRIENDS -> {
-                                    switchingSheet = true
-                                    shareScope.launch {
-                                        hideSharePanel()
-                                        showFollowingPicker = true
-                                    }
+                                    activeStep = VideoShareSheetStep.FRIENDS
                                 }
                                 VideoShareTarget.WECHAT,
                                 VideoShareTarget.QQ -> {
@@ -605,6 +673,8 @@ internal fun VideoShareSheet(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
+                    }
+                }
             }
         }
     }
@@ -781,12 +851,21 @@ private fun VideoShareSheetItemView(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val appIcon = remember(context, item.target) {
-        item.target.packageName?.let { packageName ->
-            try {
-                context.packageManager.getApplicationIcon(packageName)
-            } catch (_: PackageManager.NameNotFoundException) {
-                null
+    val appIcon by androidx.compose.runtime.produceState<android.graphics.drawable.Drawable?>(
+        initialValue = null,
+        context,
+        item.target,
+    ) {
+        val packageName = item.target.packageName
+        value = if (packageName == null) {
+            null
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                try {
+                    context.packageManager.getApplicationIcon(packageName)
+                } catch (_: PackageManager.NameNotFoundException) {
+                    null
+                }
             }
         }
     }

@@ -31,6 +31,7 @@ import androidx.media3.common.VideoSize
 import com.android.purebilibili.core.util.resolveSafeAndroidPipRational
 import com.android.purebilibili.core.util.trySetPictureInPictureParams
 import com.android.purebilibili.feature.video.player.MiniPlayerManager
+import com.android.purebilibili.feature.video.player.applyPipPresentationMetadata
 import com.android.purebilibili.feature.video.player.buildPipPlaybackRemoteActions
 import com.android.purebilibili.feature.video.ui.section.shouldKeepVideoPlaybackAwake
 
@@ -40,12 +41,16 @@ internal fun buildVideoPictureInPictureParams(
     bounds: Rect?,
     autoEnterEnabled: Boolean,
     seamlessResizeEnabled: Boolean,
+    isLiveMode: Boolean = false,
+    title: String? = null,
+    subtitle: String? = null,
 ): PictureInPictureParams {
     val videoWidth = player?.videoSize?.width ?: 0
     val videoHeight = player?.videoSize?.height ?: 0
     return PictureInPictureParams.Builder()
         .setAspectRatio(resolveSafeAndroidPipRational(videoWidth, videoHeight))
-        .setActions(buildPipPlaybackRemoteActions(context, player))
+        .setActions(buildPipPlaybackRemoteActions(context, player, isLiveMode = isLiveMode))
+        .applyPipPresentationMetadata(title = title, subtitle = subtitle)
         .apply {
             bounds?.takeUnless { it.isEmpty }?.let(::setSourceRectHint)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -92,6 +97,7 @@ internal fun VideoDetailPipParamsEffect(
     var lastPipModeEnabled by remember(player) { mutableStateOf<Boolean?>(null) }
     var lastAutoEnterEnabled by remember(player) { mutableStateOf<Boolean?>(null) }
     var lastVideoSize by remember(player) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var lastPresentationKey by remember(player) { mutableStateOf<String?>(null) }
     var lastPipUpdateElapsedMs by remember(player) { mutableLongStateOf(0L) }
     val latestPlayer by rememberUpdatedState(player)
     val latestPlayerBoundsProvider by rememberUpdatedState(playerBoundsProvider)
@@ -113,6 +119,9 @@ internal fun VideoDetailPipParamsEffect(
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 playbackSignalTick++
             }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                playbackSignalTick++
+            }
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 playbackSignalTick++
             }
@@ -127,6 +136,9 @@ internal fun VideoDetailPipParamsEffect(
                     bounds = latestPlayerBoundsProvider(),
                     autoEnterEnabled = false,
                     seamlessResizeEnabled = false,
+                    isLiveMode = mini.isLiveMode,
+                    title = mini.currentTitle,
+                    subtitle = mini.currentOwner,
                 )
             )
         }
@@ -148,14 +160,22 @@ internal fun VideoDetailPipParamsEffect(
         val mini = MiniPlayerManager.getInstance(context)
         // 布局回调只更新画中画来源区域，详情根组件无需订阅几何变化。
         snapshotFlow {
-            playbackSignalTick to latestPlayerBoundsProvider()?.let(::Rect)
-        }.collect { (_, bounds) ->
+            Triple(
+                playbackSignalTick,
+                latestPlayerBoundsProvider()?.let(::Rect),
+                "${mini.isLiveMode}|${mini.currentTitle}|${mini.currentOwner}",
+            )
+        }.collect { (_, bounds, metaKey) ->
             mini.updateActiveVideoSourceBounds(ownerToken, bounds)
             val currentPlayer = latestPlayer
             val autoEnterEnabled = pipModeEnabled && currentPlayer?.isPlaying == true && mini.shouldEnterPip()
             val currentVideoSize = (currentPlayer?.videoSize?.width ?: 0) to (currentPlayer?.videoSize?.height ?: 0)
+            val isSeekable = currentPlayer != null && currentPlayer.isCurrentMediaItemSeekable && currentPlayer.duration > 0L
+            val presentationKey = "$metaKey|$isSeekable"
             val modeChanged = lastPipModeEnabled == null || lastPipModeEnabled != pipModeEnabled
-            val playbackStateChanged = lastAutoEnterEnabled != autoEnterEnabled || lastVideoSize != currentVideoSize
+            val playbackStateChanged = lastAutoEnterEnabled != autoEnterEnabled ||
+                lastVideoSize != currentVideoSize ||
+                lastPresentationKey != presentationKey
             val initialBoundsAcquired = lastPipBounds == null && bounds != null && !bounds.isEmpty
             val boundsChanged = hasMeaningfulVideoPlayerBoundsChange(lastPipBounds, bounds)
             val now = android.os.SystemClock.elapsedRealtime()
@@ -173,6 +193,7 @@ internal fun VideoDetailPipParamsEffect(
             lastPipModeEnabled = pipModeEnabled
             lastAutoEnterEnabled = autoEnterEnabled
             lastVideoSize = currentVideoSize
+            lastPresentationKey = presentationKey
             lastPipUpdateElapsedMs = now
             val params = buildVideoPictureInPictureParams(
                 context = context,
@@ -180,6 +201,9 @@ internal fun VideoDetailPipParamsEffect(
                 bounds = bounds,
                 autoEnterEnabled = autoEnterEnabled,
                 seamlessResizeEnabled = true,
+                isLiveMode = mini.isLiveMode,
+                title = mini.currentTitle,
+                subtitle = mini.currentOwner,
             )
             activity.trySetPictureInPictureParams(params)
         }

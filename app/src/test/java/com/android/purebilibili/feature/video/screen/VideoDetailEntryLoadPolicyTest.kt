@@ -15,6 +15,14 @@ class VideoDetailEntryLoadPolicyTest {
                 hasNavigationTransitionScope = true,
             )
         )
+        assertFalse(
+            shouldDeferVideoDetailContentUntilEntryTransitionFinished(
+                transitionEnabled = true,
+                detailShellSharedBoundsEnabled = true,
+                hasNavigationTransitionScope = true,
+                reuseFromMiniPlayerWithCachedState = true,
+            )
+        )
         assertTrue(isVideoDetailEntryPlaybackReady(true, false, VideoDetailEntryWorkPhase.Content))
         assertFalse(isVideoDetailEntryPlaybackReady(false, false, VideoDetailEntryWorkPhase.Content))
         assertFalse(isVideoDetailEntryPlaybackReady(false, true, VideoDetailEntryWorkPhase.Content))
@@ -215,13 +223,26 @@ class VideoDetailEntryLoadPolicyTest {
 
     @Test
     fun preparationUsesCompletionSignalInsteadOfTimedMidAnimationPreload() {
-        val source = listOf(
-            java.io.File("app/src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt"),
-            java.io.File("src/main/java/com/android/purebilibili/feature/video/screen/VideoDetailScreenStateHolder.kt"),
-        ).first { it.exists() }.readText()
-        assertTrue(source.contains("val entryPlaybackReady = entryTransitionFinished"))
-        assertTrue(source.contains("navigationTransitionScope = entryNavigationTransitionScope"))
-        assertTrue(source.contains("entryTransitionFinished = entryPlaybackReady"))
-        assertFalse(source.contains("rememberVideoDetailEntryPlaybackReady("))
+        assertFalse(
+            isVideoDetailEntryPlaybackReady(
+                reuseFromMiniPlayerAtEntry = false,
+                entryTransitionFinished = false,
+                entryWorkPhase = VideoDetailEntryWorkPhase.Playback,
+            )
+        )
+        assertTrue(
+            isVideoDetailEntryPlaybackReady(
+                reuseFromMiniPlayerAtEntry = false,
+                entryTransitionFinished = true,
+                entryWorkPhase = VideoDetailEntryWorkPhase.Playback,
+            )
+        )
+        assertTrue(
+            isVideoDetailEntryPlaybackReady(
+                reuseFromMiniPlayerAtEntry = true,
+                entryTransitionFinished = false,
+                entryWorkPhase = VideoDetailEntryWorkPhase.Content,
+            )
+        )
     }
 }

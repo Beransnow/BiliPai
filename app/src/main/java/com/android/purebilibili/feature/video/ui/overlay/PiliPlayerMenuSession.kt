@@ -308,7 +308,7 @@ fun rememberPiliPlayerMenuSession(
 
     if (editUrls) {
         val identity = bvid to cid
-        AlertDialog(
+        com.android.purebilibili.core.ui.AppAlertDialog(
             onDismissRequest = { editUrls = false },
             title = { Text(stringResource(R.string.w9v_edit_play_urls)) },
             text = {

@@ -2021,16 +2021,22 @@ private fun ScrollableVideoInfoSection(
     }
     var showAiSummarySheet by remember(info.bvid) { mutableStateOf(false) }
     var showNoteListSheet by remember(info.bvid) { mutableStateOf(false) }
-    val companionHost = com.android.purebilibili.feature.video.companion.rememberVideoCompanionHostHandle(
-        bvid = info.bvid,
-        cid = info.cid,
-        videoNoteState = videoNoteState,
-        captureSnapshot = onCaptureVideoCompanionSnapshot,
-        hasActivePlayer = onHasActiveCompanionPlayer,
-        seekToPositionMs = onTimestampClick,
-        appendBlocksToDraft = onAppendCompanionBlocksToDraft,
-        captureFrame = onCaptureVideoCompanionFrame,
-    )
+    val sharedAiBridge = com.android.purebilibili.feature.video.companion.LocalVideoAiAssistantBridge.current
+    val localCompanionHost = if (sharedAiBridge == null) {
+        com.android.purebilibili.feature.video.companion.rememberVideoCompanionHostHandle(
+            bvid = info.bvid,
+            cid = info.cid,
+            videoNoteState = videoNoteState,
+            captureSnapshot = onCaptureVideoCompanionSnapshot,
+            hasActivePlayer = onHasActiveCompanionPlayer,
+            seekToPositionMs = onTimestampClick,
+            appendBlocksToDraft = onAppendCompanionBlocksToDraft,
+            captureFrame = onCaptureVideoCompanionFrame,
+        )
+    } else null
+    val aiCompanionEnabled = sharedAiBridge?.enabled ?: (localCompanionHost?.enabled == true)
+    val openAiCompanion = sharedAiBridge?.openAssistant ?: (localCompanionHost?.openCompanion ?: {})
+    val aiCompanionTriggerModifier = sharedAiBridge?.triggerModifier ?: (localCompanionHost?.triggerModifier ?: Modifier)
     val introListState = key(info.bvid) { rememberLazyListState() }
     val readingLayout = rememberIntroTextLayout(
         if (showSupportingInfo) IntroHost.TabletPreview else IntroHost.TabletTitle,
@@ -2098,9 +2104,9 @@ private fun ScrollableVideoInfoSection(
                             showNote = headerSettings.showNote,
                             onAiSummaryClick = { showAiSummarySheet = true },
                             onNoteClick = { showNoteListSheet = true },
-                            showAiCompanion = companionHost.enabled,
-                            onAiCompanionClick = companionHost.openCompanion,
-                            companionTriggerModifier = companionHost.triggerModifier,
+                            showAiCompanion = aiCompanionEnabled,
+                            onAiCompanionClick = openAiCompanion,
+                            companionTriggerModifier = aiCompanionTriggerModifier,
                         )
                     },
                     onBgmClick = onBgmClick,
@@ -2328,10 +2334,12 @@ private fun ScrollableVideoInfoSection(
         }
     )
 
-    com.android.purebilibili.feature.video.companion.VideoCompanionOverlayHost(
-        handle = companionHost,
-        onOpenOfficialSummary = { showAiSummarySheet = true },
-    )
+    if (localCompanionHost != null) {
+        com.android.purebilibili.feature.video.companion.VideoCompanionOverlayHost(
+            handle = localCompanionHost,
+            onOpenOfficialSummary = { showAiSummarySheet = true },
+        )
+    }
 
     VideoNoteListSheet(
         visible = showNoteListSheet,

@@ -426,11 +426,11 @@ private fun FullscreenPlayerOverlayContent(
     // 亮度状态：优先读取当前窗口已生效的覆盖亮度，避免从竖屏调亮后进全屏回落到旧系统亮度。
     var currentBrightness by remember {
         mutableFloatStateOf(
-            context.findHostActivity()?.window?.attributes?.screenBrightness
-                ?.takeIf { it >= 0f && it.isFinite() }
-                ?.coerceIn(0f, 1f)
-                ?: com.android.purebilibili.core.util.SystemBrightnessController
-                    .readSystemBrightnessFraction(context)
+            com.android.purebilibili.core.util.SystemBrightnessController
+                .readWindowOrSystemBrightnessFraction(
+                    context = context,
+                    windowBrightness = context.findHostActivity()?.window?.attributes?.screenBrightness ?: -1f,
+                )
         )
     }
 
@@ -1061,8 +1061,15 @@ private fun FullscreenPlayerOverlayContent(
                         dragVerticalDelta = 0f
                         swipeExitAccumulatedY = 0f
                         seekCancelPending = false
-                        startBrightness = currentBrightness
-                        lastAppliedBrightness = currentBrightness
+                        val liveBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                            .readWindowOrSystemBrightnessFraction(
+                                context = context,
+                                windowBrightness = context.findHostActivity()?.window?.attributes?.screenBrightness ?: -1f,
+                                fallback = currentBrightness,
+                            )
+                        currentBrightness = liveBrightness
+                        startBrightness = liveBrightness
+                        lastAppliedBrightness = liveBrightness
                         startVolumeStep = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
                         lastAppliedVolumeStep = startVolumeStep
                         val startPosition = player?.currentPosition?.coerceAtLeast(0L) ?: currentPosition
@@ -1095,8 +1102,12 @@ private fun FullscreenPlayerOverlayContent(
                             scope.launch(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
                                 val status = com.android.purebilibili.core.util.SystemBrightnessController
                                     .writeSystemBrightnessFractionWithStatus(appContext, finalBrightness)
-                                if (status == com.android.purebilibili.core.util.SystemBrightnessWriteStatus.SUCCESS) {
+                                if (com.android.purebilibili.core.util.shouldClearWindowBrightnessOverrideAfterSystemWrite(status)) {
                                     systemBrightnessDeniedNotified = false
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                        com.android.purebilibili.core.util.SystemBrightnessController
+                                            .clearWindowBrightnessOverride(context.findHostActivity()?.window)
+                                    }
                                 } else {
                                     val isDenied = status == com.android.purebilibili.core.util.SystemBrightnessWriteStatus.PERMISSION_DENIED
                                     if (!isDenied || !systemBrightnessDeniedNotified) {
@@ -1201,7 +1212,8 @@ private fun FullscreenPlayerOverlayContent(
                                 ) {
                                     context.findHostActivity()?.window?.let { window ->
                                         val params = window.attributes
-                                        params.screenBrightness = newBrightness
+                                        params.screenBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                                            .sliderToWindowBrightness(newBrightness)
                                         window.attributes = params
                                     }
                                     lastAppliedBrightness = newBrightness
@@ -2401,7 +2413,8 @@ private fun FullscreenGamepadEffects(
                     updateBrightness(nextBrightness)
                     context.findHostActivity()?.window?.let { window ->
                         val params = window.attributes
-                        params.screenBrightness = nextBrightness
+                        params.screenBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                            .sliderToWindowBrightness(nextBrightness)
                         window.attributes = params
                     }
                 }

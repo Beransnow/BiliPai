@@ -1050,13 +1050,11 @@ private fun VideoPlayerSectionContent(
     val playerSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
     val showPlayerFeedback: (String) -> Unit = { feedbackMessage ->
         if (feedbackMessage.isNotBlank()) {
-            settingsScope.launch {
-                playerSnackbarHostState.currentSnackbarData?.dismiss()
-                playerSnackbarHostState.showSnackbar(
-                    message = feedbackMessage,
-                    duration = androidx.compose.material3.SnackbarDuration.Short,
-                )
-            }
+            com.android.purebilibili.core.ui.AppStatusPillBus.showOrToast(
+                context = context,
+                message = feedbackMessage,
+                replaceKey = "player_feedback",
+            )
         }
     }
 
@@ -2025,6 +2023,7 @@ private fun VideoPlayerSectionContent(
             observedPlayWhenReady = observedPlayWhenReady,
             observedIsPlaying = observedIsPlaying,
             hasPlayedCurrentMedia = hasPlayedCurrentMedia,
+            autoPlayOverride = state.autoPlayOverride,
         )
         val prepareDragTexture = shouldPrepareFreeDragTexture(
             freeDragDestination = freeDragDestination,
@@ -3721,11 +3720,28 @@ private fun rememberVideoPlayerManualStartState(
     observedPlayWhenReady: Boolean,
     observedIsPlaying: Boolean,
     hasPlayedCurrentMedia: Boolean,
+    autoPlayOverride: Boolean? = null,
 ): VideoPlayerManualStartState {
-    val autoPlayOnOpenEnabled by remember(context) {
+    val autoPlaySettingEnabled by remember(context) {
         SettingsManager.getClickToPlay(context)
     }.collectAsStateWithLifecycle(
         initialValue = remember(context) { SettingsManager.getClickToPlaySync(context) },
+    )
+    var hasPlayedAnyMediaInSession by remember(player) {
+        mutableStateOf(
+            hasPlayedCurrentMedia ||
+                (player.mediaItemCount > 0 && (observedPlayWhenReady || observedIsPlaying)),
+        )
+    }
+    LaunchedEffect(hasPlayedCurrentMedia, observedPlayWhenReady, observedIsPlaying) {
+        if (hasPlayedCurrentMedia || observedPlayWhenReady || observedIsPlaying) {
+            hasPlayedAnyMediaInSession = true
+        }
+    }
+    val autoPlayOnOpenEnabled = resolveEffectiveAutoPlayForCurrentMedia(
+        autoPlayOnOpenEnabled = autoPlaySettingEnabled,
+        autoPlayOverride = autoPlayOverride,
+        hasPlayedAnyMediaInSession = hasPlayedAnyMediaInSession,
     )
     val currentMediaPrepared = playbackIdentityBvid == bvid &&
         (requestCid <= 0L || playbackIdentityCid == requestCid)
@@ -4564,6 +4580,7 @@ private fun BoxScope.VideoPlayerStartupStatus(
     loadFailed: Boolean,
     contentTopInset: Dp,
     coverLayerZIndex: Float,
+    endDrawerReservedWidthProvider: () -> Dp,
     onRetry: (() -> Unit)?,
     onCopyPlaybackReport: () -> Unit,
 ) {
@@ -4574,6 +4591,7 @@ private fun BoxScope.VideoPlayerStartupStatus(
             recoveryMessage = recovery?.takeIf { it.finished }?.message,
             onCopyReport = onCopyPlaybackReport,
             modifier = Modifier.align(Alignment.Center)
+                .landscapeEndDrawerPadding(endDrawerReservedWidthProvider)
                 .zIndex(coverLayerZIndex + 1f),
         )
     } else if (startupLoadingCandidate && recovery?.finished != false) {
@@ -4586,6 +4604,7 @@ private fun BoxScope.VideoPlayerStartupStatus(
             tint = com.android.purebilibili.core.ui.AppContentColors.accent(),
             networkSpeedBytesPerSecond = networkSpeedBytesPerSecond,
             modifier = Modifier.align(Alignment.Center)
+                .landscapeEndDrawerPadding(endDrawerReservedWidthProvider)
                 .zIndex(if (manualStartPending) coverLayerZIndex + 1f else 0f),
         )
     }
@@ -5191,8 +5210,12 @@ private fun Modifier.withPlayerDragGestures(
                         settingsScope.launch(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
                             val status = com.android.purebilibili.core.util.SystemBrightnessController
                                 .writeSystemBrightnessFractionWithStatus(appContext, finalBrightness)
-                            if (status == com.android.purebilibili.core.util.SystemBrightnessWriteStatus.SUCCESS) {
+                            if (com.android.purebilibili.core.util.shouldClearWindowBrightnessOverrideAfterSystemWrite(status)) {
                                 dragGestureState.systemBrightnessDeniedNotified = false
+                                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
+                                    com.android.purebilibili.core.util.SystemBrightnessController
+                                        .clearWindowBrightnessOverride(getActivity()?.window)
+                                }
                             } else {
                                 val isDenied = status == com.android.purebilibili.core.util.SystemBrightnessWriteStatus.PERMISSION_DENIED
                                 if (!isDenied || !dragGestureState.systemBrightnessDeniedNotified) {
@@ -5502,12 +5525,8 @@ private fun Modifier.withPlayerDragGestures(
                                 VideoGestureMode.Brightness -> {
                                     val attributes = getActivity()?.window?.attributes
                                     val currentWindowBrightness = attributes?.screenBrightness ?: -1f
-                                    startBrightness = if (currentWindowBrightness < 0f) {
-                                        com.android.purebilibili.core.util.SystemBrightnessController
-                                            .readSystemBrightnessFraction(context)
-                                    } else {
-                                        currentWindowBrightness
-                                    }
+                                    startBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                                        .readWindowOrSystemBrightnessFraction(context, currentWindowBrightness)
                                     val initialBrightness = startBrightness.coerceIn(0f, 1f)
                                     gesturePercent = initialBrightness
                                     lastAppliedBrightness = initialBrightness
@@ -5660,7 +5679,8 @@ private fun Modifier.withPlayerDragGestures(
                             gesturePercent = newBrightness
                             if (shouldApplyGestureBrightnessUpdate(newBrightness, lastAppliedBrightness)) {
                                 getActivity()?.window?.attributes = getActivity()?.window?.attributes?.apply {
-                                    screenBrightness = newBrightness
+                                    screenBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                                        .sliderToWindowBrightness(newBrightness)
                                 }
                                 lastAppliedBrightness = newBrightness
                             }
@@ -7966,6 +7986,7 @@ private fun BoxScope.VideoPlayerSectionInteractiveAndSuccessStage(
         loadFailed = loadFailed,
         contentTopInset = state.contentTopInset,
         coverLayerZIndex = coverLayerZIndex,
+        endDrawerReservedWidthProvider = hapticsAndDrawerState.endDrawerReservedWidthProvider,
         onRetry = actions.onReloadVideo.takeUnless { sourceRefreshError?.canRetry == false },
         onCopyPlaybackReport = onCopyPlaybackReport,
     )

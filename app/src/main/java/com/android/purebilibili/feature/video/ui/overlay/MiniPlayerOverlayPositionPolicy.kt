@@ -63,6 +63,21 @@ internal fun clampMiniPlayerOverlayOffset(
     )
 }
 
+internal fun resolveMiniPlayerVerticalFraction(
+    offsetY: Float,
+    screenHeightPx: Float,
+    miniPlayerHeightPx: Float,
+    outerPaddingPx: Float,
+    topInsetPx: Float,
+    bottomInsetPx: Float,
+): Float {
+    val minY = outerPaddingPx + topInsetPx
+    val maxY = (screenHeightPx - miniPlayerHeightPx - outerPaddingPx - bottomInsetPx).coerceAtLeast(minY)
+    val range = maxY - minY
+    if (range <= 1f || !offsetY.isFinite()) return 1f
+    return ((offsetY - minY) / range).coerceIn(0f, 1f)
+}
+
 internal fun resolveMiniPlayerInitialOverlayOffset(
     cardLeftPx: Float?,
     entryFromLeft: Boolean,
@@ -74,20 +89,31 @@ internal fun resolveMiniPlayerInitialOverlayOffset(
     topInsetPx: Float,
     bottomInsetPx: Float,
     hingeSafeRegions: List<IntRect> = emptyList(),
+    preferredDockOnLeft: Boolean? = null,
+    preferredVerticalFraction: Float? = null,
 ): MiniPlayerOverlayOffset {
-    return clampMiniPlayerOverlayOffset(
-        offsetX = cardLeftPx
-            ?: if (entryFromLeft) {
-                outerPaddingPx
-            } else {
-                screenWidthPx - miniPlayerWidthPx - outerPaddingPx
-            },
-        offsetY = resolveMiniPlayerDockedBottomOffsetY(
+    val minY = outerPaddingPx + topInsetPx
+    val maxY = (screenHeightPx - miniPlayerHeightPx - outerPaddingPx - bottomInsetPx).coerceAtLeast(minY)
+    val targetX = when {
+        preferredDockOnLeft == true -> outerPaddingPx
+        preferredDockOnLeft == false -> screenWidthPx - miniPlayerWidthPx - outerPaddingPx
+        cardLeftPx != null -> cardLeftPx
+        entryFromLeft -> outerPaddingPx
+        else -> screenWidthPx - miniPlayerWidthPx - outerPaddingPx
+    }
+    val targetY = if (preferredVerticalFraction != null && preferredVerticalFraction.isFinite()) {
+        minY + (maxY - minY) * preferredVerticalFraction.coerceIn(0f, 1f)
+    } else {
+        resolveMiniPlayerDockedBottomOffsetY(
             screenHeightPx = screenHeightPx,
             miniPlayerHeightPx = miniPlayerHeightPx,
             outerPaddingPx = outerPaddingPx,
             bottomInsetPx = bottomInsetPx
-        ),
+        )
+    }
+    return clampMiniPlayerOverlayOffset(
+        offsetX = targetX,
+        offsetY = targetY,
         screenWidthPx = screenWidthPx,
         screenHeightPx = screenHeightPx,
         miniPlayerWidthPx = miniPlayerWidthPx,
@@ -123,6 +149,68 @@ internal fun resolveMiniPlayerOffsetAfterSizeChanged(
         bottomInsetPx = bottomInsetPx,
         hingeSafeRegions = hingeSafeRegions,
     )
+}
+
+/**
+ * 双指缩放时以当前卡片中心为锚点补偿左上角坐标，避免缩放过程中卡片向右下角漂移。
+ */
+internal fun resolveMiniPlayerCenteredResizeOffset(
+    offsetX: Float,
+    offsetY: Float,
+    oldWidthPx: Float,
+    oldHeightPx: Float,
+    newWidthPx: Float,
+    newHeightPx: Float,
+    screenWidthPx: Float,
+    screenHeightPx: Float,
+    outerPaddingPx: Float,
+    topInsetPx: Float,
+    bottomInsetPx: Float,
+    hingeSafeRegions: List<IntRect> = emptyList(),
+): MiniPlayerOverlayOffset {
+    val centeredX = offsetX + (oldWidthPx - newWidthPx) * 0.5f
+    val centeredY = offsetY + (oldHeightPx - newHeightPx) * 0.5f
+    return clampMiniPlayerOverlayOffset(
+        offsetX = centeredX,
+        offsetY = centeredY,
+        screenWidthPx = screenWidthPx,
+        screenHeightPx = screenHeightPx,
+        miniPlayerWidthPx = newWidthPx,
+        miniPlayerHeightPx = newHeightPx,
+        outerPaddingPx = outerPaddingPx,
+        topInsetPx = topInsetPx,
+        bottomInsetPx = bottomInsetPx,
+        hingeSafeRegions = hingeSafeRegions,
+    )
+}
+
+/**
+ * 向左右边缘外拖出藏边时提供渐进橡皮筋阻尼位移，既保留拉出张力又不会将卡片拉离视口。
+ */
+internal fun resolveMiniPlayerRubberBandOffsetX(
+    rawOffsetX: Float,
+    minOffsetX: Float,
+    maxOffsetX: Float,
+    maxOvershootPx: Float,
+): Float {
+    if (!rawOffsetX.isFinite() || !minOffsetX.isFinite() || !maxOffsetX.isFinite()) {
+        return minOffsetX
+    }
+    if (maxOffsetX < minOffsetX) return minOffsetX
+    if (!maxOvershootPx.isFinite() || maxOvershootPx <= 0f) {
+        return rawOffsetX.coerceIn(minOffsetX, maxOffsetX)
+    }
+    return when {
+        rawOffsetX < minOffsetX -> {
+            val excess = minOffsetX - rawOffsetX
+            minOffsetX - (excess * maxOvershootPx) / (excess + maxOvershootPx)
+        }
+        rawOffsetX > maxOffsetX -> {
+            val excess = rawOffsetX - maxOffsetX
+            maxOffsetX + (excess * maxOvershootPx) / (excess + maxOvershootPx)
+        }
+        else -> rawOffsetX
+    }
 }
 
 internal fun resolveMiniPlayerDockedBottomOffsetY(

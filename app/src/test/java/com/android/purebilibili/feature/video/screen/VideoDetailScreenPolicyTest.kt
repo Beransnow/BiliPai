@@ -296,6 +296,59 @@ class VideoDetailScreenPolicyTest {
                 fromRecommendation = true,
             )
         )
+        assertTrue(
+            shouldSwitchCollectionVideoInsideCurrentDetailPage(
+                targetBvid = "BV9EXT",
+                currentBvid = "BV1A",
+                ugcSeason = null,
+                externalPlaylistBvids = listOf("BV1A", "BV9EXT"),
+            )
+        )
+        assertFalse(
+            shouldSwitchCollectionVideoInsideCurrentDetailPage(
+                targetBvid = "BV9EXT",
+                currentBvid = "BV1A",
+                ugcSeason = null,
+                fromRecommendation = true,
+                externalPlaylistBvids = listOf("BV1A", "BV9EXT"),
+            )
+        )
+    }
+
+    @Test
+    fun relatedNavigationAutoPlayOverride_preservesPlaybackOnStepFullscreenOrActivePlayback() {
+        assertEquals(
+            true,
+            resolveRelatedNavigationAutoPlayOverride(
+                hasExplicitStep = true,
+                isFullscreen = false,
+                isActivelyPlaying = false,
+            ),
+        )
+        assertEquals(
+            true,
+            resolveRelatedNavigationAutoPlayOverride(
+                hasExplicitStep = false,
+                isFullscreen = true,
+                isActivelyPlaying = false,
+            ),
+        )
+        assertEquals(
+            true,
+            resolveRelatedNavigationAutoPlayOverride(
+                hasExplicitStep = false,
+                isFullscreen = false,
+                isActivelyPlaying = true,
+            ),
+        )
+        assertEquals(
+            null,
+            resolveRelatedNavigationAutoPlayOverride(
+                hasExplicitStep = false,
+                isFullscreen = false,
+                isActivelyPlaying = false,
+            ),
+        )
     }
 
 }

@@ -308,10 +308,15 @@ internal fun Modifier.videoDetailFreeDragReturnHost(
     driver: NavFreeDragDriver?,
     regionState: VideoFreeDragRegionState,
     hostOriginYProvider: () -> Float = { 0f },
+    onFreeDragSessionPrepare: () -> Unit = {},
     onFreeDragSessionStart: () -> Unit = {},
+    onFreeDragSessionEnd: () -> Unit = {},
 ): Modifier = composed {
     if (!enabled || driver == null) return@composed this
     val stableRegion = remember(regionState) { regionState }
+    val latestPrepare = rememberUpdatedState(onFreeDragSessionPrepare)
+    val latestStart = rememberUpdatedState(onFreeDragSessionStart)
+    val latestEnd = rememberUpdatedState(onFreeDragSessionEnd)
     val navigationHaptic = rememberAppHapticFeedback(AppHapticScene.NAVIGATION)
     val latestNavigationHaptic = rememberUpdatedState(navigationHaptic)
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
@@ -408,11 +413,13 @@ internal fun Modifier.videoDetailFreeDragReturnHost(
 
             val anchorX = claimPosition.x
             val anchorY = claimPosition.y
+            latestPrepare.value()
             val sessionId = driver.begin(anchorX, anchorY) ?: run {
+                latestEnd.value()
                 stableRegion.pointerBelowPlayer = false
                 return@awaitEachGesture
             }
-            onFreeDragSessionStart()
+            latestStart.value()
             val hostW = size.width.toFloat().coerceAtLeast(1f)
             val hostH = size.height.toFloat().coerceAtLeast(1f)
             var lastX = anchorX
@@ -492,15 +499,19 @@ internal fun Modifier.videoDetailFreeDragReturnHost(
                 stableRegion.resetPostScroll()
                 if (!loopFinished) {
                     // 协程中途被取消（例如路由切换或配置变更）时必须释放驱动租约，避免锁死返回手势。
-                    driver.cancel(
-                        sessionId = sessionId,
-                        touchX = lastX,
-                        touchY = lastY,
-                        initialTouchX = anchorX,
-                        initialTouchY = anchorY,
-                        velocityX = 0f,
-                        velocityY = 0f,
-                    )
+                    try {
+                        driver.cancel(
+                            sessionId = sessionId,
+                            touchX = lastX,
+                            touchY = lastY,
+                            initialTouchX = anchorX,
+                            initialTouchY = anchorY,
+                            velocityX = 0f,
+                            velocityY = 0f,
+                        )
+                    } finally {
+                        latestEnd.value()
+                    }
                 }
             }
 
@@ -520,30 +531,34 @@ internal fun Modifier.videoDetailFreeDragReturnHost(
                 hostHeightPx = hostH,
                 density = density,
             )
-            if (shouldCommit) {
-                val extent = resolveFreeDragReferenceExtentPx(hostW, hostH)
-                val progressVelocity = freeDragDepthVelocity(dx, dy, vx, vy, extent)
-                driver.commit(
-                    sessionId = sessionId,
-                    progress = progress.coerceAtLeast(0.002f),
-                    touchX = lastX,
-                    touchY = lastY,
-                    initialTouchX = anchorX,
-                    initialTouchY = anchorY,
-                    progressVelocity = progressVelocity,
-                    velocityX = vx,
-                    velocityY = vy,
-                )
-            } else {
-                driver.cancel(
-                    sessionId = sessionId,
-                    touchX = lastX,
-                    touchY = lastY,
-                    initialTouchX = anchorX,
-                    initialTouchY = anchorY,
-                    velocityX = vx,
-                    velocityY = vy,
-                )
+            try {
+                if (shouldCommit) {
+                    val extent = resolveFreeDragReferenceExtentPx(hostW, hostH)
+                    val progressVelocity = freeDragDepthVelocity(dx, dy, vx, vy, extent)
+                    driver.commit(
+                        sessionId = sessionId,
+                        progress = progress.coerceAtLeast(0.002f),
+                        touchX = lastX,
+                        touchY = lastY,
+                        initialTouchX = anchorX,
+                        initialTouchY = anchorY,
+                        progressVelocity = progressVelocity,
+                        velocityX = vx,
+                        velocityY = vy,
+                    )
+                } else {
+                    driver.cancel(
+                        sessionId = sessionId,
+                        touchX = lastX,
+                        touchY = lastY,
+                        initialTouchX = anchorX,
+                        initialTouchY = anchorY,
+                        velocityX = vx,
+                        velocityY = vy,
+                    )
+                }
+            } finally {
+                latestEnd.value()
             }
         }
     }

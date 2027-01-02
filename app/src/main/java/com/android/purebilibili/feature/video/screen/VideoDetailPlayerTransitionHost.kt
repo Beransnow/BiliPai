@@ -377,6 +377,7 @@ internal fun PortraitInlineVideoPlayerHost(
                 bvid = videoPlayerSectionTarget.bvid,
                 requestCid = videoPlayerSectionTarget.requestCid,
                 switchKind = videoPlayerSectionTarget.switchKind,
+                autoPlayOverride = videoPlayerSectionTarget.autoPlayOverride,
                 coverUrl = videoPlayerSectionTarget.entryCoverUrl,
                 stationaryListCoverUrl = residentCoverSource?.url.orEmpty(),
                 stationaryListCoverCacheKey = residentCoverSource?.cacheKey.orEmpty(),

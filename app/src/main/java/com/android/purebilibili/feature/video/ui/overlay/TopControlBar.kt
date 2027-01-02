@@ -151,11 +151,13 @@ fun TopControlBar(
     onCommentClick: (() -> Unit)? = null,
     onRelatedVideosClick: (() -> Unit)? = null,
     onAiSummaryClick: (() -> Unit)? = null,
+    onAiAssistantClick: (() -> Unit)? = null,
     coinCount: Long? = null,
     shareCount: Long? = null,
     commentsVisible: Boolean = false,
     relatedVideosVisible: Boolean = false,
     aiSummaryVisible: Boolean = false,
+    aiAssistantVisible: Boolean = false,
     simplifiedPortrait: Boolean = false,
     authorKey: String = "",
     authorName: String = "",
@@ -258,6 +260,10 @@ fun TopControlBar(
         showTopItem(com.android.purebilibili.core.store.FullscreenTopBarItem.RELATED)
     val showAiSummaryBtn = onAiSummaryClick != null &&
         showTopItem(com.android.purebilibili.core.store.FullscreenTopBarItem.AI_SUMMARY)
+    val showAiAssistantInSecondaryRow = !simplifiedPortrait && isFullscreen && onAiAssistantClick != null &&
+        showTopItem(com.android.purebilibili.core.store.FullscreenTopBarItem.AI_ASSISTANT)
+    val showAiAssistantInPrimaryRow = onAiAssistantClick != null && !showAiAssistantInSecondaryRow &&
+        (!isFullscreen || simplifiedPortrait)
     val showLikeBtn = policy.showEngagement && onLikeClick != null &&
         showTopItem(com.android.purebilibili.core.store.FullscreenTopBarItem.LIKE)
     val showDislikeBtn = policy.showEngagement && policy.showDislike && allowDislikeAction && onDislikeClick != null &&
@@ -270,7 +276,7 @@ fun TopControlBar(
         showTopItem(com.android.purebilibili.core.store.FullscreenTopBarItem.SHARE)
     // 侧栏入口属于浏览功能，不随点赞、投币等互动快捷键一起隐藏。
     val hasSecondaryActionRow = !simplifiedPortrait &&
-        (showCommentBtn || showRelatedBtn || showAiSummaryBtn || showLikeBtn || showDislikeBtn || showCoinBtn || showFavoriteBtn || showShareBtn)
+        (showCommentBtn || showRelatedBtn || showAiSummaryBtn || showAiAssistantInSecondaryRow || showLikeBtn || showDislikeBtn || showCoinBtn || showFavoriteBtn || showShareBtn)
 
     val secondaryActionRow: @Composable (Boolean, Boolean) -> Unit = { centered, addTopPadding ->
         Row(
@@ -314,6 +320,15 @@ fun TopControlBar(
                         description = null,
                     )
                 }
+            }
+            if (showAiAssistantInSecondaryRow) {
+                HeaderIcon(
+                    icon = Icons.Outlined.AutoAwesome,
+                    description = stringResource(R.string.w9v_entry_ai_assistant),
+                    onClick = requireNotNull(onAiAssistantClick),
+                    active = aiAssistantVisible,
+                    iconSize = 18,
+                )
             }
             if (showLikeBtn) {
                 Box(Modifier.likeBurstAnchor()) {
@@ -491,6 +506,15 @@ fun TopControlBar(
                             showTopItem(com.android.purebilibili.core.store.FullscreenTopBarItem.PIP)
                         ) {
                             HeaderIcon(pipButtonIcon, pipButtonLabel, onPipClick)
+                        }
+                        if (showAiAssistantInPrimaryRow) {
+                            HeaderIcon(
+                                icon = Icons.Outlined.AutoAwesome,
+                                description = stringResource(R.string.w9v_entry_ai_assistant),
+                                onClick = requireNotNull(onAiAssistantClick),
+                                active = aiAssistantVisible,
+                                iconSize = 19,
+                            )
                         }
                         if (!simplifiedPortrait) extraActions?.invoke()
                         if (onMoreClick != null) {

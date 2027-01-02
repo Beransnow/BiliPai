@@ -188,7 +188,7 @@
     <string name="vp_ov_diag_events">診斷事件</string>
     <string name="vp_ov_follow_unknown">待確認</string>
     <string name="vp_ov_followed">已關注</string>
-    <string name="vp_ov_follow_plus">+ 關注</string>
+    <string name="vp_ov_follow_plus">關注</string>
     <string name="vp_ov_related_videos">推薦影片</string>
     <string name="vp_ov_collection_list">合集清單</string>
     <string name="vp_ov_up_videos">TA的投稿</string>

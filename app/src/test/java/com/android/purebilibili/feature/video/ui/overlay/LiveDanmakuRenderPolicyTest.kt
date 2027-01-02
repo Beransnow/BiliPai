@@ -95,6 +95,23 @@ class LiveDanmakuRenderPolicyTest {
     }
 
     @Test
+    fun overlayFilterDropsSystemNoticesEvenWhenRenderingActive() {
+        val activeSnapshot = LiveDanmakuFilterSnapshot(renderingActive = true)
+        assertTrue(
+            shouldAcceptLiveOverlayDanmaku(
+                com.android.purebilibili.feature.live.LiveDanmakuItem(text = "好看"),
+                activeSnapshot,
+            )
+        )
+        assertFalse(
+            shouldAcceptLiveOverlayDanmaku(
+                com.android.purebilibili.feature.live.LiveDanmakuItem(text = "有弹幕被撤回", isSystem = true),
+                activeSnapshot,
+            )
+        )
+    }
+
+    @Test
     fun emptyBatchDoesNotAppendAndTextBatchRetainsMessageOrder() {
         val appended = mutableListOf<List<String>>()
         appendLiveDanmakuBatch(emptyList<String>()) { appended.add(it) }

@@ -629,7 +629,9 @@ internal enum class MediaControlType {
     PLAY,
     PAUSE,
     PLAY_PAUSE,
-    NEXT
+    NEXT,
+    SEEK_BACKWARD_10S,
+    SEEK_FORWARD_10S,
 }
 
 internal interface SessionPlayerBindingHandle {
@@ -649,6 +651,8 @@ internal fun resolveMediaControlType(controlType: Int): MediaControlType? {
         MiniPlayerManager.ACTION_PAUSE -> MediaControlType.PAUSE
         MiniPlayerManager.ACTION_PLAY_PAUSE -> MediaControlType.PLAY_PAUSE
         MiniPlayerManager.ACTION_NEXT -> MediaControlType.NEXT
+        MiniPlayerManager.ACTION_SEEK_BACKWARD_10S -> MediaControlType.SEEK_BACKWARD_10S
+        MiniPlayerManager.ACTION_SEEK_FORWARD_10S -> MediaControlType.SEEK_FORWARD_10S
         else -> null
     }
 }
@@ -730,6 +734,18 @@ internal fun applyPlaybackMediaControlToPlayer(
         MediaControlType.PLAY -> playPlayerFromUserAction(player)
         MediaControlType.PAUSE -> pausePlayerFromUserAction(player)
         MediaControlType.PLAY_PAUSE -> togglePlayerPlaybackFromUserAction(player)
+        MediaControlType.SEEK_BACKWARD_10S,
+        MediaControlType.SEEK_FORWARD_10S -> {
+            val duration = player.duration.coerceAtLeast(0L)
+            if (!player.isCurrentMediaItemSeekable || duration <= 0L) return false
+            val delta = if (controlType == MediaControlType.SEEK_FORWARD_10S) {
+                MiniPlayerManager.PIP_SEEK_STEP_MS
+            } else {
+                -MiniPlayerManager.PIP_SEEK_STEP_MS
+            }
+            val target = (player.currentPosition.coerceAtLeast(0L) + delta).coerceIn(0L, duration)
+            com.android.purebilibili.feature.video.usecase.seekPlayerFromUserAction(player, target)
+        }
         else -> return false
     }
     return true
@@ -744,40 +760,105 @@ internal fun resolvePlayingStateAfterMediaControl(
         MediaControlType.PAUSE -> false
         MediaControlType.PLAY_PAUSE -> !playerIsPlaying
         MediaControlType.PREVIOUS,
-        MediaControlType.NEXT -> playerIsPlaying
+        MediaControlType.NEXT,
+        MediaControlType.SEEK_BACKWARD_10S,
+        MediaControlType.SEEK_FORWARD_10S -> playerIsPlaying
     }
+}
+
+internal fun resolvePipActionTypes(
+    isPlaying: Boolean,
+    playWhenReady: Boolean,
+    playbackState: Int,
+    isLiveMode: Boolean,
+    isSeekable: Boolean,
+): List<Int> {
+    val primaryAction = resolvePipPlaybackControlType(
+        isPlaying = isPlaying,
+        playWhenReady = playWhenReady,
+        playbackState = playbackState,
+    )
+    return if (!isLiveMode && isSeekable) {
+        listOf(
+            MiniPlayerManager.ACTION_SEEK_BACKWARD_10S,
+            primaryAction,
+            MiniPlayerManager.ACTION_SEEK_FORWARD_10S,
+        )
+    } else {
+        listOf(primaryAction)
+    }
+}
+
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
+internal fun android.app.PictureInPictureParams.Builder.applyPipPresentationMetadata(
+    title: String?,
+    subtitle: String?,
+): android.app.PictureInPictureParams.Builder {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        title?.trim()?.takeIf { it.isNotEmpty() }?.let(::setTitle)
+        subtitle?.trim()?.takeIf { it.isNotEmpty() }?.let(::setSubtitle)
+    }
+    return this
 }
 
 @androidx.annotation.RequiresApi(Build.VERSION_CODES.O)
 internal fun buildPipPlaybackRemoteActions(
     context: Context,
-    player: Player?
+    player: Player?,
+    isLiveMode: Boolean = false,
 ): List<RemoteAction> {
-    val actionType = resolvePipPlaybackControlType(
+    val isSeekable = player != null &&
+        player.isCurrentMediaItemSeekable &&
+        player.duration > 0L
+    val actionTypes = resolvePipActionTypes(
         isPlaying = player?.isPlaying == true,
         playWhenReady = player?.playWhenReady == true,
-        playbackState = player?.playbackState ?: Player.STATE_IDLE
+        playbackState = player?.playbackState ?: Player.STATE_IDLE,
+        isLiveMode = isLiveMode,
+        isSeekable = isSeekable,
     )
-    val isPauseAction = actionType == MiniPlayerManager.ACTION_PAUSE
-    val intent = PendingIntent.getBroadcast(
-        context,
-        actionType,
-        Intent(MiniPlayerManager.ACTION_MEDIA_CONTROL)
-            .setPackage(context.packageName)
-            .putExtra(MiniPlayerManager.EXTRA_CONTROL_TYPE, actionType),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-    )
-    return listOf(
-        RemoteAction(
-            Icon.createWithResource(
-                context,
-                if (isPauseAction) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-            ),
-            context.getString(if (isPauseAction) com.android.purebilibili.R.string.w10b_pause else com.android.purebilibili.R.string.w10b_play),
-            context.getString(if (isPauseAction) com.android.purebilibili.R.string.w10b_pause_playback else com.android.purebilibili.R.string.w10b_resume_playback),
-            intent
+    return actionTypes.map { actionType ->
+        val intent = PendingIntent.getBroadcast(
+            context,
+            actionType,
+            Intent(MiniPlayerManager.ACTION_MEDIA_CONTROL)
+                .setPackage(context.packageName)
+                .putExtra(MiniPlayerManager.EXTRA_CONTROL_TYPE, actionType),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-    )
+        when (actionType) {
+            MiniPlayerManager.ACTION_SEEK_BACKWARD_10S -> {
+                val label = context.getString(com.android.purebilibili.R.string.w9v_mini_back_10s)
+                RemoteAction(
+                    Icon.createWithResource(context, com.android.purebilibili.R.drawable.ms_replay_10_24),
+                    label,
+                    label,
+                    intent,
+                )
+            }
+            MiniPlayerManager.ACTION_SEEK_FORWARD_10S -> {
+                val label = context.getString(com.android.purebilibili.R.string.w9v_mini_forward_10s)
+                RemoteAction(
+                    Icon.createWithResource(context, com.android.purebilibili.R.drawable.ms_forward_10_24),
+                    label,
+                    label,
+                    intent,
+                )
+            }
+            MiniPlayerManager.ACTION_PAUSE -> RemoteAction(
+                Icon.createWithResource(context, com.android.purebilibili.R.drawable.ms_pause_24),
+                context.getString(com.android.purebilibili.R.string.w10b_pause),
+                context.getString(com.android.purebilibili.R.string.w10b_pause_playback),
+                intent,
+            )
+            else -> RemoteAction(
+                Icon.createWithResource(context, com.android.purebilibili.R.drawable.ms_play_arrow_fill_24),
+                context.getString(com.android.purebilibili.R.string.w10b_play),
+                context.getString(com.android.purebilibili.R.string.w10b_resume_playback),
+                intent,
+            )
+        }
+    }
 }
 
 internal fun resolveExternalTransportActionOrder(): IntArray {
@@ -970,6 +1051,9 @@ class MiniPlayerManager private constructor(private val context: Context) :
         const val ACTION_NEXT = 3
         const val ACTION_PLAY = 4
         const val ACTION_PAUSE = 5
+        const val ACTION_SEEK_BACKWARD_10S = 6
+        const val ACTION_SEEK_FORWARD_10S = 7
+        internal const val PIP_SEEK_STEP_MS = 10_000L
     }
 
     // --- 协程作用域 ---
@@ -2538,6 +2622,11 @@ class MiniPlayerManager private constructor(private val context: Context) :
      */
     var miniPlayerSourceBoundsPx by mutableStateOf<android.graphics.Rect?>(null)
 
+    /** 会话内记忆的小窗停靠偏好，供下次展开/缩回保持空间连续性。 */
+    var lastMiniPlayerWidthDp: Float? = null
+    var lastMiniPlayerDockOnLeft: Boolean? = null
+    var lastMiniPlayerVerticalFraction: Float? = null
+
     /** 详情页/全屏播放槽在窗口坐标系中的最新像素边界，供 onUserLeaveHint 兜底保留 sourceRectHint。 */
     @Volatile
     private var activeVideoSourceBoundsOwner: Any? = null
@@ -2710,6 +2799,16 @@ class MiniPlayerManager private constructor(private val context: Context) :
         private set
     // 直播转入应用内小窗前的全屏状态，供重新展开直播间时恢复方向。
     var liveRestoreFullscreen by mutableStateOf(false)
+        private set
+
+    // 🎬 番剧/课程小窗模式
+    var isBangumiMode by mutableStateOf(false)
+        private set
+    var currentBangumiSeasonId by mutableLongStateOf(0L)
+        private set
+    var currentBangumiEpId by mutableLongStateOf(0L)
+        private set
+    var currentBangumiIsCourse by mutableStateOf(false)
         private set
 
     /** 直播页面交出播放器进入小窗时记录退出前的全屏状态；只认当前小窗直播间。 */
@@ -3980,10 +4079,9 @@ class MiniPlayerManager private constructor(private val context: Context) :
                 isMatchingLiveRoom = isLiveMode && roomId > 0L && currentRoomId == roomId,
                 playWhenReady = currentPlayer.playWhenReady,
                 playbackState = currentPlayer.playbackState,
-                stopPlaybackOnExit = SettingsManager.getStopPlaybackOnExitSync(context),
             )
         ) return false
-        // 直播独立偏好允许应用内接管，不依赖普通视频选择的小窗模式。
+        // 直播独立偏好允许应用内接管，不依赖普通视频的离开停播或小窗模式。
         enterMiniMode(forced = true)
         return isMiniMode
     }
@@ -4196,6 +4294,10 @@ class MiniPlayerManager private constructor(private val context: Context) :
         currentRoomId = 0L
         currentLiveUname = ""
         liveRestoreFullscreen = false
+        isBangumiMode = false
+        currentBangumiSeasonId = 0L
+        currentBangumiEpId = 0L
+        currentBangumiIsCourse = false
         videoWidth = 0
         videoHeight = 0
         videoAspectRatio = 16f / 9f
@@ -4346,6 +4448,10 @@ class MiniPlayerManager private constructor(private val context: Context) :
         currentAid = aid  //  保存 aid
         entryFromLeft = fromLeft  //  保存入场方向
         isLiveMode = false  // 📺 视频模式
+        isBangumiMode = false
+        currentBangumiSeasonId = 0L
+        currentBangumiEpId = 0L
+        currentBangumiIsCourse = false
         
         replaceExternalPlayer(externalPlayer)
         pendingBackgroundOverride?.takeIf { it.first == bvid }?.let { (_, value) ->
@@ -4368,6 +4474,62 @@ class MiniPlayerManager private constructor(private val context: Context) :
         isPlaying = resolveNotificationIsPlaying(
             playerIsPlaying = externalPlayer.isPlaying,
             cachedIsPlaying = isPlaying
+        )
+        duration = externalPlayer.duration.coerceAtLeast(0L)
+        val vs = externalPlayer.videoSize
+        if (vs.width > 0 && vs.height > 0) {
+            videoWidth = vs.width
+            videoHeight = vs.height
+            videoAspectRatio = vs.width.toFloat() / vs.height.toFloat()
+        }
+    }
+
+    /**
+     * 🎬 设置番剧/课程信息并关联外部播放器（用于应用内小窗模式）。
+     */
+    fun setBangumiInfo(
+        seasonId: Long,
+        epId: Long,
+        isCourse: Boolean,
+        bvid: String?,
+        cid: Long,
+        aid: Long,
+        title: String,
+        cover: String,
+        owner: String,
+        externalPlayer: ExoPlayer,
+        fromLeft: Boolean = false,
+    ) {
+        Logger.d(TAG, "🎬 setBangumiInfo: seasonId=$seasonId, epId=$epId, isCourse=$isCourse, title=$title")
+        currentBvid = bvid?.takeIf { it.isNotBlank() }
+        currentAudioMediaId = null
+        currentTitle = title
+        currentCover = cover
+        currentOwner = owner
+        currentCid = cid
+        currentAid = aid
+        entryFromLeft = fromLeft
+        isLiveMode = false
+        currentRoomId = 0L
+        currentLiveUname = ""
+        liveRestoreFullscreen = false
+        isBangumiMode = true
+        currentBangumiSeasonId = seasonId
+        currentBangumiEpId = epId
+        currentBangumiIsCourse = isCourse
+
+        replaceExternalPlayer(externalPlayer)
+        isActive = true
+        isMiniMode = false
+        forcedMiniMode = false
+        isLeavingByNavigation = false
+
+        updateMediaSession(externalPlayer)
+        optimizeReplacementPlayerIfInBackground()
+        requestForegroundServiceIfNeeded()
+        isPlaying = resolveNotificationIsPlaying(
+            playerIsPlaying = externalPlayer.isPlaying,
+            cachedIsPlaying = isPlaying,
         )
         duration = externalPlayer.duration.coerceAtLeast(0L)
         val vs = externalPlayer.videoSize
@@ -4407,6 +4569,10 @@ class MiniPlayerManager private constructor(private val context: Context) :
         currentCid = 0L
         currentAid = 0L
         isLiveMode = true
+        isBangumiMode = false
+        currentBangumiSeasonId = 0L
+        currentBangumiEpId = 0L
+        currentBangumiIsCourse = false
         entryFromLeft = fromLeft
         
         replaceExternalPlayer(externalPlayer)
@@ -4537,6 +4703,8 @@ class MiniPlayerManager private constructor(private val context: Context) :
                     MediaControlType.PLAY -> remote.play()
                     MediaControlType.PAUSE -> remote.pause()
                     MediaControlType.PLAY_PAUSE -> if (remote.playWhenReady) remote.pause() else remote.play()
+                    MediaControlType.SEEK_BACKWARD_10S -> seekByBluetoothStep(remote, -PIP_SEEK_STEP_MS)
+                    MediaControlType.SEEK_FORWARD_10S -> seekByBluetoothStep(remote, PIP_SEEK_STEP_MS)
                     MediaControlType.NEXT,
                     MediaControlType.PREVIOUS -> {
                         val isNext = controlType == MediaControlType.NEXT
@@ -4589,6 +4757,10 @@ class MiniPlayerManager private constructor(private val context: Context) :
                     com.android.purebilibili.core.player.audio.BluetoothNavigationAction.SEEK_BACKWARD_15S ->
                         player?.let { seekByBluetoothStep(it, -com.android.purebilibili.core.player.audio.BLUETOOTH_MEDIA_SEEK_STEP_MS) }
                 }
+            }
+            MediaControlType.SEEK_BACKWARD_10S,
+            MediaControlType.SEEK_FORWARD_10S -> player?.let { currentPlayer ->
+                applyPlaybackMediaControlToPlayer(currentPlayer, controlType)
             }
             MediaControlType.PLAY,
             MediaControlType.PAUSE,

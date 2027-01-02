@@ -1993,6 +1993,19 @@ internal fun shouldCommitSmoothCoverReveal(
     !forceCoverDuringReturnAnimation && !shouldKeepCoverForManualStart
 
 /**
+ * 解析当前媒体是否应视为自动起播（不进入 CoverFirst 手动起播封面）：
+ * - 若调用方/路由显式指定 [autoPlayOverride]（如播放中切集跳转），优先采用；
+ * - 否则，开启「进入视频自动播放」或当前播放器会话已起播过（后续同页切集/分P/连播）均自动起播。
+ */
+internal fun resolveEffectiveAutoPlayForCurrentMedia(
+    autoPlayOnOpenEnabled: Boolean,
+    autoPlayOverride: Boolean?,
+    hasPlayedAnyMediaInSession: Boolean,
+): Boolean {
+    return autoPlayOverride ?: (autoPlayOnOpenEnabled || hasPlayedAnyMediaInSession)
+}
+
+/**
  * 是否处于「CoverFirst 手动起播」垫封面。
  *
  * - **自动播放开启时永远 false**：进场封面只靠首帧 / smooth reveal，不得用 manual-start 逻辑

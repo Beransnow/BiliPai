@@ -206,7 +206,8 @@ internal fun Modifier.sharedContainerSourceCaptureAndHide(
             }
             recordedLayer = layer
         }
-        val hideForDeterministicFlight = activeBounds != null &&
+        val hideForDeterministicFlight = !origin.redirectsReturnToMiniPlayer &&
+            activeBounds != null &&
             activeBounds.deterministicGeometry &&
             origin.available &&
             activeBounds.destinationPlaced &&

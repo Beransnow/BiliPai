@@ -77,7 +77,7 @@ internal data class HomePreloadSession(
     val sessData: String? = null,
     val accessToken: String? = null,
     val accessTokenPlatform: String = TokenManager.ACCESS_TOKEN_PLATFORM_TV,
-    val feedApiType: SettingsManager.FeedApiType = SettingsManager.FeedApiType.WEB,
+    val feedApiType: SettingsManager.FeedApiType = SettingsManager.FeedApiType.MOBILE,
     val refreshCount: Int = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
     val anonymousWeb: Boolean = false,
     val recommendationScope: String = "",
@@ -433,7 +433,7 @@ object VideoRepository {
 
     private fun currentHomePreloadSession(): HomePreloadSession {
         val feedSources = NetworkModule.appContext?.let { SettingsManager.getFeedSourcesSync(it) }
-            ?: listOf(SettingsManager.FeedSource.WEB)
+            ?: SettingsManager.DEFAULT_FEED_SOURCES
         return HomePreloadSession(
             identity = TokenManager.accountIdentity.value,
             cachedMid = TokenManager.midCache,
@@ -470,9 +470,72 @@ object VideoRepository {
 
     private val wideHomePreloadState = HomePreloadState<HomeFeedPage>(::currentHomePreloadSession)
     private val smallHomePreloadState = HomePreloadState<HomeFeedPage>(::currentHomePreloadSession)
+    private val homeFeedSessionTracker = HomeFeedSessionTracker()
+    private val homeEarlyPullRefreshState = HomeEarlyPullRefreshState<HomeFeedPage>()
 
     private fun homePreloadState(wideMobileCovers: Boolean): HomePreloadState<HomeFeedPage> =
         if (wideMobileCovers) wideHomePreloadState else smallHomePreloadState
+
+    internal fun markHomeFeedHotResume() {
+        val session = currentHomePreloadSession()
+        homeFeedSessionTracker.markHotResume(homeFeedAccountKey(session))
+    }
+
+    internal fun resetHomeFeedSessionSignals() {
+        homeFeedSessionTracker.reset()
+        homeEarlyPullRefreshState.cancel("Home account session reset")
+    }
+
+    internal fun cancelPreloadedPullDownHomeFeed() {
+        homeEarlyPullRefreshState.cancel()
+    }
+
+    /** 下拉手势越过阈值尚未松手时提前发 PULL_DOWN 请求（对齐官方 EarlyRefreshDetector + PegasusViewModel.J1）。 */
+    internal fun preloadPullDownHomeFeed(
+        idx: Int,
+        refreshCount: Int,
+        columns: Int,
+        hdFeedIndex: Long,
+        sourceCursors: HomeFeedSourceCursors,
+        scope: CoroutineScope = AppScope.ioScope,
+    ) {
+        val requestGeneration = homeEarlyPullRefreshState.currentGeneration()
+        scope.launch(Dispatchers.IO) {
+            TokenManager.sessionRestored.first { it }
+            val wideMobileCovers = readWideMobileRecommendationCovers()
+            val session = currentHomePreloadSession()
+            if (!session.isConsistent) return@launch
+            val key = HomeEarlyPullRefreshKey(
+                session = session,
+                wideMobileCovers = wideMobileCovers,
+                columns = columns,
+                refreshCount = refreshCount,
+                sourceCursors = sourceCursors,
+                idx = idx,
+            )
+            homeEarlyPullRefreshState.preload(
+                scope = this,
+                key = key,
+                expectedGeneration = requestGeneration,
+            ) {
+                com.android.purebilibili.core.util.Logger.d("VideoRepo", "⚡ Preloading early pull-down home feed...")
+                getHomeVideosInternal(
+                    idx = idx,
+                    refreshCount = refreshCount,
+                    columns = columns,
+                    flush = HOME_FEED_FLUSH_PULL_DOWN,
+                    wideMobileCovers = wideMobileCovers,
+                    orderedSources = session.feedSources.toHomeFeedSources(),
+                    hdFeedIndex = hdFeedIndex,
+                    sourceCursors = sourceCursors,
+                    isEarlyPullPreload = true,
+                ).map { it.copy(startupFeedKey = session.startupFeedKey(wideMobileCovers)) }
+            }
+        }
+    }
+
+    private fun homeFeedAccountKey(session: HomePreloadSession): String =
+        "${session.identity.generation}:${session.identity.mid ?: 0L}:${session.recommendationScope}"
 
     // 等待冷启动凭据恢复后再绑定身份，不将已登录账号的预加载误绑定为匿名会话。
     fun preloadHomeData(scope: CoroutineScope = AppScope.ioScope) {
@@ -752,7 +815,7 @@ object VideoRepository {
         refreshCount: Int = com.android.purebilibili.core.store.DEFAULT_HOME_REFRESH_COUNT,
         columns: Int = DEFAULT_HOME_FEED_COLUMNS,
         flush: Int = HOME_FEED_FLUSH_DEFAULT,
-        hdFeedIndex: Int = idx,
+        hdFeedIndex: Long = idx.toLong(),
         sourceCursors: HomeFeedSourceCursors? = null,
         allowPreload: Boolean = idx == 0 && (sourceCursors == null || sourceCursors.cursors.isEmpty()),
     ): Result<HomeFeedPage> = withContext(Dispatchers.IO) {
@@ -772,6 +835,7 @@ object VideoRepository {
         }
 
         if (allowPreload) {
+            homeEarlyPullRefreshState.cancel("Initial home load superseded early refresh")
             val preloaded = homePreloadState.consumeOrAwait(session)?.getOrNull()
             val current = currentRequestSession()
             if (current == session && preloaded != null && preloaded.videos.isNotEmpty()) {
@@ -779,6 +843,24 @@ object VideoRepository {
                 return@withContext Result.success(preloaded.copy(startupFeedKey = session.startupFeedKey(wideMobileCovers)))
             }
             session = current
+        } else if (flush == HOME_FEED_FLUSH_PULL_DOWN) {
+            val earlyKey = HomeEarlyPullRefreshKey(
+                session = session,
+                wideMobileCovers = wideMobileCovers,
+                columns = columns,
+                refreshCount = refreshCount,
+                sourceCursors = sourceCursors ?: HomeFeedSourceCursors(),
+                idx = idx,
+            )
+            val preloadedPullDown = homeEarlyPullRefreshState.consumeOrAwait(earlyKey)?.getOrNull()
+            val current = currentRequestSession()
+            if (current == session && preloadedPullDown != null && preloadedPullDown.videos.isNotEmpty()) {
+                com.android.purebilibili.core.util.Logger.d("VideoRepo", "⚡ Committed early pull-down home feed!")
+                return@withContext Result.success(preloadedPullDown.copy(startupFeedKey = session.startupFeedKey(wideMobileCovers)))
+            }
+            session = current
+        } else {
+            homeEarlyPullRefreshState.cancel("Non-pull-down home request superseded early refresh")
         }
 
         // 首载期间若推荐设置改变，丢弃旧来源的响应并按新设置完成首载。
@@ -815,17 +897,22 @@ object VideoRepository {
         flush: Int,
         wideMobileCovers: Boolean,
         orderedSources: List<HomeFeedSource>,
-        hdFeedIndex: Int = idx,
+        hdFeedIndex: Long = idx.toLong(),
         sourceCursors: HomeFeedSourceCursors? = null,
         preloading: Boolean = false,
+        isEarlyPullPreload: Boolean = false,
     ): Result<HomeFeedPage> {
         try {
-            fun cursorFor(source: HomeFeedSource): Int =
-                sourceCursors?.indexFor(source) ?: idx
+            val isLoadMore = flush == HOME_FEED_FLUSH_PULL_UP
+            val effectiveCursors = sourceCursors ?: HomeFeedSourceCursors()
+            fun pageCursorFor(source: HomeFeedSource): Int =
+                sourceCursors?.pageIndexFor(source) ?: idx
+            fun longCursorFor(source: HomeFeedSource): Long =
+                sourceCursors?.indexFor(source) ?: idx.toLong()
 
             com.android.purebilibili.core.util.Logger.d(
                 "VideoRepo",
-                " getHomeVideos: sources=$orderedSources, idx=$idx, refreshCount=$refreshCount, cursors=${sourceCursors?.cursors}"
+                " getHomeVideos: sources=$orderedSources, idx=$idx, flush=$flush, refreshCount=$refreshCount, cursors=${sourceCursors?.cursors}"
             )
             val tokenNotice = if (HomeFeedSource.MOBILE in orderedSources) {
                 resolveRecommendationTokenNotice()
@@ -833,36 +920,41 @@ object VideoRepository {
 
             if (orderedSources.size == 1) {
                 val single = orderedSources.single()
-                val sourceIdx = cursorFor(single)
                 return when (single) {
-                    HomeFeedSource.WEB -> fetchWebFeed(sourceIdx, refreshCount, wideMobileCovers).map {
+                    HomeFeedSource.WEB -> fetchWebFeed(pageCursorFor(single), refreshCount, wideMobileCovers).map {
                         HomeFeedPage(it, setOf(HomeFeedSource.WEB))
                     }
-                    HomeFeedSource.DESKTOP -> fetchDesktopFeed(sourceIdx, wideMobileCovers).map {
+                    HomeFeedSource.DESKTOP -> fetchDesktopFeed(pageCursorFor(single), wideMobileCovers).map {
                         HomeFeedPage(it, setOf(HomeFeedSource.DESKTOP))
                     }
                     HomeFeedSource.MOBILE -> {
+                        val mobileCursor = longCursorFor(HomeFeedSource.MOBILE)
                         val mobileIndex = sourceCursors?.indexFor(HomeFeedSource.MOBILE) ?: hdFeedIndex
                         if (preloading) ensurePlaybackBuvid()
                         val mobileResult = fetchMobileFeed(
-                            idx = sourceIdx,
+                            idx = mobileCursor,
                             columns = columns,
                             flush = flush,
                             hdFeedIndex = mobileIndex,
                             wideMobileCovers = wideMobileCovers,
                             allowAnonymous = true,
                             refreshCount = refreshCount,
+                            isEarlyPullPreload = isEarlyPullPreload,
                         )
-                        if (mobileResult.getOrNull()?.isNotEmpty() == true) {
-                            val videos = mobileResult.getOrThrow()
+                        val batch = mobileResult.getOrNull()
+                        if (batch != null && batch.videos.isNotEmpty()) {
                             Result.success(
                                 HomeFeedPage(
-                                    videos = videos,
+                                    videos = batch.videos,
                                     sources = setOf(HomeFeedSource.MOBILE),
                                     notice = tokenNotice,
-                                    nextSourceCursors = resolveNextHomeFeedCursor(HomeFeedSource.MOBILE, videos)
-                                        ?.let { mapOf(HomeFeedSource.MOBILE to it) }
-                                        .orEmpty(),
+                                    nextSourceCursors = resolveNextHomeFeedCursor(
+                                        source = HomeFeedSource.MOBILE,
+                                        videos = batch.videos,
+                                        isLoadMore = isLoadMore,
+                                        currentCursor = mobileCursor,
+                                    )?.let { mapOf(HomeFeedSource.MOBILE to it) }.orEmpty(),
+                                    serverConfig = batch.config,
                                 )
                             )
                         } else {
@@ -882,27 +974,37 @@ object VideoRepository {
                 }
             }
 
+            val mobileConfigHolder = captureMobileFeedConfigHolder()
             val results = collectHomeFeeds(orderedSources, initial = idx == 0) { source ->
-                val sourceIdx = cursorFor(source)
                 when (source) {
-                    HomeFeedSource.WEB -> fetchWebFeed(sourceIdx, refreshCount, wideMobileCovers)
-                    HomeFeedSource.DESKTOP -> fetchDesktopFeed(sourceIdx, wideMobileCovers)
+                    HomeFeedSource.WEB -> fetchWebFeed(pageCursorFor(source), refreshCount, wideMobileCovers)
+                    HomeFeedSource.DESKTOP -> fetchDesktopFeed(pageCursorFor(source), wideMobileCovers)
                     HomeFeedSource.MOBILE -> {
                         // 设备标识只阻塞移动端，不能拖住同时请求的网页与桌面端。
                         if (preloading) ensurePlaybackBuvid()
+                        val mobileCursor = longCursorFor(source)
                         fetchMobileFeed(
-                            idx = sourceIdx,
+                            idx = mobileCursor,
                             columns = columns,
                             flush = flush,
                             hdFeedIndex = sourceCursors?.indexFor(source) ?: hdFeedIndex,
                             wideMobileCovers = wideMobileCovers,
                             allowAnonymous = true,
                             refreshCount = refreshCount,
-                        )
+                            isEarlyPullPreload = isEarlyPullPreload,
+                        ).map { batch ->
+                            batch.config?.let { mobileConfigHolder.set(it) }
+                            batch.videos
+                        }
                     }
                 }
             }
-            return mergeOrderedHomeFeedResults(results).map { page ->
+            return mergeOrderedHomeFeedResults(
+                orderedResults = results,
+                isLoadMore = isLoadMore,
+                currentCursors = effectiveCursors,
+                serverConfig = mobileConfigHolder.get(),
+            ).map { page ->
                 if (tokenNotice == null) page
                 else page.copy(notice = mergeHomeFeedNotices(page.notice, tokenNotice))
             }
@@ -998,14 +1100,15 @@ object VideoRepository {
 
     // 推荐凭证在签名前固定；查询参数与账号身份使用同一会话。
     private suspend fun fetchMobileFeed(
-        idx: Int,
+        idx: Long,
         columns: Int,
         flush: Int,
-        hdFeedIndex: Int,
+        hdFeedIndex: Long,
         wideMobileCovers: Boolean,
         allowAnonymous: Boolean,
         refreshCount: Int,
-    ): Result<List<VideoItem>> {
+        isEarlyPullPreload: Boolean = false,
+    ): Result<MobileFeedBatch> {
         TokenManager.awaitRestore()
         val account = try {
             com.android.purebilibili.core.network.purposeAccount(com.android.purebilibili.core.store.AccountPurpose.RECOMMENDATION)
@@ -1023,15 +1126,28 @@ object VideoRepository {
                 AccountCookieSession.main(),
             )
         }
+        val preloadSession = currentHomePreloadSession()
+        val accountKey = homeFeedAccountKey(preloadSession)
+        val hasCookieSession = !session.seed["SESSDATA"].isNullOrBlank()
+        val loggedIn = !token.isNullOrBlank() || hasCookieSession
+        val signals = if (isEarlyPullPreload) {
+            homeFeedSessionTracker.peekForPreload(accountKey)
+        } else {
+            homeFeedSessionTracker.consumeForRequest(
+                accountKey = accountKey,
+                loggedIn = loggedIn,
+                flush = flush,
+            )
+        }
         if (token == null) {
-            return if (allowAnonymous) {
-                fetchHdMobileFeed(hdFeedIndex, null, session, columns, flush, wideMobileCovers)
+            return if (shouldAllowAnonymousMobileFeed(allowAnonymous, hasCookieSession)) {
+                fetchHdMobileFeed(hdFeedIndex, null, session, columns, flush, wideMobileCovers, accountKey, signals)
             } else {
                 Result.failure(IllegalStateException(localizedString(R.string.w17_rec_need_mob_tok, "推荐账号需要移动端登录凭证，可重新登录或使用网页推荐")))
             }
         }
         if (platform == TokenManager.ACCESS_TOKEN_PLATFORM_ANDROID_HD) {
-            return fetchHdMobileFeed(hdFeedIndex, token, session, columns, flush, wideMobileCovers)
+            return fetchHdMobileFeed(hdFeedIndex, token, session, columns, flush, wideMobileCovers, accountKey, signals)
         }
         return try {
             var response = api.getMobileFeed(
@@ -1042,6 +1158,9 @@ object VideoRepository {
                     columns = columns,
                     flush = flush,
                     wideMobileCovers = wideMobileCovers,
+                    loginEvent = signals.loginEvent,
+                    openEvent = signals.openEvent,
+                    bannerHash = signals.bannerHash,
                 ),
                 session,
             )
@@ -1062,6 +1181,9 @@ object VideoRepository {
                                 columns = columns,
                                 flush = flush,
                                 wideMobileCovers = wideMobileCovers,
+                                loginEvent = signals.loginEvent,
+                                openEvent = signals.openEvent,
+                                bannerHash = signals.bannerHash,
                             ),
                             session,
                         )
@@ -1069,10 +1191,16 @@ object VideoRepository {
                 }
             }
             if (response.code != 0) throw ContentRequestException(response.code, resolveBiliApiFriendlyErrorMessage(response.code, response.message))
-            Result.success(response.data?.items.orEmpty()
+            homeFeedSessionTracker.updateBannerHash(
+                accountKey = accountKey,
+                hash = extractMobileFeedBannerHash(response.data?.items),
+            )
+            val list = response.data?.items.orEmpty()
                 .filter { it.isSupportedRecommendation }
                 .map { it.toVideoItem() }
-                .filter { it.bvid.isNotEmpty() })
+                .filter { it.bvid.isNotEmpty() }
+            if (!wideMobileCovers) list.forEach(FourByThreeCoverCache::prefetch)
+            Result.success(MobileFeedBatch(videos = list, config = response.data?.config))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1081,16 +1209,24 @@ object VideoRepository {
     }
 
     private suspend fun fetchHdMobileFeed(
-        pageIndex: Int,
+        pageIndex: Long,
         accessToken: String?,
         session: AccountCookieSession,
         columns: Int,
         flush: Int,
         wideMobileCovers: Boolean,
-    ): Result<List<VideoItem>> {
+        accountKey: String,
+        signals: HomeFeedSessionSignals,
+    ): Result<MobileFeedBatch> {
         try {
             val params = buildSignedHomeHdCredentialFeedParams(
-                pageIndex, accessToken, columns = columns, flush = flush
+                pageIndex = pageIndex,
+                accessToken = accessToken,
+                columns = columns,
+                flush = flush,
+                loginEvent = signals.loginEvent,
+                openEvent = signals.openEvent,
+                bannerHash = signals.bannerHash,
             )
             val feedResp = api.getMobileFeedEncoded(params, session)
 
@@ -1098,6 +1234,11 @@ object VideoRepository {
                 com.android.purebilibili.core.util.Logger.d("VideoRepo", " App feed error: code=${feedResp.code}, msg=${feedResp.message}")
                 return Result.failure(Exception(feedResp.message))
             }
+
+            homeFeedSessionTracker.updateBannerHash(
+                accountKey = accountKey,
+                hash = extractMobileFeedBannerHash(feedResp.data?.items),
+            )
 
             val list = feedResp.data?.items
                 ?.filter { it.isSupportedRecommendation }
@@ -1108,12 +1249,12 @@ object VideoRepository {
             val feedConfig = feedResp.data?.config
             com.android.purebilibili.core.util.Logger.d(
                 "VideoRepo",
-                " App 推荐: total=${list.size}, column=${feedConfig?.column}, coverRatio=${feedConfig?.smallCoverWhRatio}"
+                " App 推荐: total=${list.size}, column=${feedConfig?.column}, coverRatio=${feedConfig?.smallCoverWhRatio}, leftLines=${feedConfig?.triggerLoadMoreLeftLineNum}, historySize=${feedConfig?.historyCacheSize}"
             )
             // 4:3 档列表一到就后台预拉 cover43（不等卡片/预取窗口），卡片可见时直接命中。
             if (!wideMobileCovers) list.forEach(FourByThreeCoverCache::prefetch)
 
-            return Result.success(list)
+            return Result.success(MobileFeedBatch(videos = list, config = feedConfig))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

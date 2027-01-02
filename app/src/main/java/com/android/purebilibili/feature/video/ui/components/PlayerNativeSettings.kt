@@ -43,6 +43,8 @@ import com.android.purebilibili.R
 
 /** 只在同窗玻璃设置容器实际接管后移除内容的原生实色底板。 */
 internal val LocalPlayerGlassSettingsSurface = compositionLocalOf { false }
+/** 宿主外层已经绘制了标题 + 关闭按钮时为 true，避免面板内部重复显示关闭栏。 */
+internal val LocalPlayerSettingsHostHasHeader = compositionLocalOf { false }
 internal const val PLAYER_TOP_SHORTCUT_TITLE = "顶部快捷位"
 
 internal fun playerNativeMenuConfig(
@@ -144,7 +146,9 @@ internal fun PlayerNativeSettingsHost(
                     Spacer(Modifier.weight(1f))
                     PanelAction(Icons.Outlined.Close, stringResource(R.string.w9v_close), requestDismiss)
                 }
-                content()
+                CompositionLocalProvider(LocalPlayerSettingsHostHasHeader provides true) {
+                    content()
+                }
             }
         }
         return
@@ -222,7 +226,14 @@ internal fun PlayerSettingsRow(
         }
     }
     val nativeMiuix = isMiuixNonGlassEnabled()
-    val iconTint = if (nativeMiuix) AppContentColors.secondaryText() else MaterialTheme.colorScheme.onSurfaceVariant
+    val isGlassSurface = LocalPlayerGlassSettingsSurface.current
+    val iconTint = when {
+        isGlassSurface -> Color.White.copy(alpha = 0.84f)
+        nativeMiuix -> AppContentColors.secondaryText()
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val titleColor = if (isGlassSurface) Color.White.copy(alpha = 0.96f) else MaterialTheme.colorScheme.onSurface
+    val subtitleColor = if (isGlassSurface) Color.White.copy(alpha = 0.76f) else MaterialTheme.colorScheme.onSurfaceVariant
     val leading: @Composable () -> Unit = {
         if (icon == null) {
             PiliPlusDanmakuSettingsIcon(size = 20.dp, tint = iconTint)
@@ -252,9 +263,9 @@ internal fun PlayerSettingsRow(
         leading()
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            Text(title, style = MaterialTheme.typography.bodyMedium, color = titleColor)
             if (!subtitle.isNullOrBlank()) Text(
-                subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                subtitle, style = MaterialTheme.typography.bodySmall, color = subtitleColor,
             )
         }
         trailing?.invoke()
@@ -359,14 +370,25 @@ internal fun PlayerSettingsSelectionRow(
         )
         return
     }
+    val isGlassSurface = LocalPlayerGlassSettingsSurface.current
+    val titleColor = if (isGlassSurface) {
+        Color.White.copy(alpha = if (enabled) 0.96f else 0.42f)
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f)
+    }
+    val subtitleColor = if (isGlassSurface) {
+        Color.White.copy(alpha = 0.74f)
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
     ListItem(
-        headlineContent = { Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f)) },
-        supportingContent = if (subtitle != null) ({ Text(subtitle, style = MaterialTheme.typography.bodySmall) }) else null,
+        headlineContent = { Text(title, style = MaterialTheme.typography.bodyMedium, color = titleColor) },
+        supportingContent = if (subtitle != null) ({ Text(subtitle, style = MaterialTheme.typography.bodySmall, color = subtitleColor) }) else null,
         trailingContent = { if (selected) AppIcon(Icons.Outlined.Done, null, tint = MaterialTheme.colorScheme.primary) },
         modifier = rowModifier,
         // 玻璃容器接管时透出父容器；其他场景保留原生列表底色。
         colors = ListItemDefaults.colors(
-            containerColor = if (LocalPlayerGlassSettingsSurface.current) Color.Transparent
+            containerColor = if (isGlassSurface) Color.Transparent
             else MaterialTheme.colorScheme.surface,
         ),
     )
@@ -381,6 +403,7 @@ internal fun PlayerSettingsToggleRow(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val isGlassSurface = LocalPlayerGlassSettingsSurface.current
     Row(
         modifier = modifier
             .heightIn(min = 48.dp)
@@ -391,7 +414,7 @@ internal fun PlayerSettingsToggleRow(
             text = title,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (isGlassSurface) Color.White.copy(alpha = 0.96f) else MaterialTheme.colorScheme.onSurface,
         )
         AppSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }

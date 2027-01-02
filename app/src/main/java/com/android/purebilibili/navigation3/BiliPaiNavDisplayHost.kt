@@ -1476,8 +1476,12 @@ internal fun BiliPaiNavDisplayHost(
                             val videoFreeDragRegionState = remember(key) { VideoFreeDragRegionState() }
                             val freeDragDriver = top.yukonga.miuix.kmp.nav.gesture.LocalNavFreeDragDriver.current
                             val pageFreeDragPolicy = remember(key) { resolvePageFreeDragPolicy(key) }
+                            // 保持自由跟手返回手势宿主在「小窗离场」期间持续存活：
+                            // 开启应用内小窗时，下拉跟手返回会无缝驱动 VideoMiniPlayerMotion 将详情页变形为小窗，
+                            // 不会因 sharedContainerFallbackEnabled 切换而中途取消 pointerInput。
                             val sharedContainerFreeDragEligible =
-                                containerOwnsPresentation &&
+                                (containerOwnsPresentation ||
+                                    (videoMiniPlayerDeparture && key is BiliPaiNavKey.VideoDetail)) &&
                                     videoFreeDragReturnEnabledState.value &&
                                     !reducedMotionState.value &&
                                     pageFreeDragPolicy.enabled

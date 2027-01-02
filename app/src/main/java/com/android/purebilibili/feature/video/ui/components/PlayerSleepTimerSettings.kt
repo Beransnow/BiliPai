@@ -98,7 +98,7 @@ internal fun PlayerSleepTimerSettings(
     if (custom) {
         var hours by remember { mutableIntStateOf(((minutes ?: 0) / 60).coerceIn(0, 24)) }
         var remainder by remember { mutableIntStateOf(((minutes ?: 0) % 60).coerceIn(0, 59)) }
-        AlertDialog(
+        com.android.purebilibili.core.ui.AppAlertDialog(
             onDismissRequest = { custom = false },
             title = { Text(stringResource(R.string.w10v_custom_timer)) },
             text = {

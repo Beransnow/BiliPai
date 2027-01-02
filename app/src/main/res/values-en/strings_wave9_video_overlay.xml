@@ -66,7 +66,7 @@
     <string name="w9v_comment">Comments</string>
     <string name="w9v_comment_section">Comments</string>
     <string name="w9v_follow">Follow</string>
-    <string name="w9v_follow_plus">+ Follow</string>
+    <string name="w9v_follow_plus">Follow</string>
     <string name="w9v_followed">Following</string>
     <string name="w9v_follow_pending">Pending</string>
     <string name="w9v_follow_status_pending">Follow status not confirmed yet</string>
@@ -342,6 +342,15 @@
     <string name="w9v_entry_heatmap">Heatmap bar</string>
     <string name="w9v_entry_related">Related</string>
     <string name="w9v_entry_ai_summary">AI Summary</string>
+    <string name="w9v_entry_ai_assistant">AI Assistant</string>
+    <string name="w9v_chapters_ai_badge">AI Generated</string>
+    <string name="w9v_chapters_empty_title">No official chapters for this video</string>
+    <string name="w9v_chapters_empty_hint">Use AI Assistant to generate jumpable chapters from subtitles and video info</string>
+    <string name="w9v_chapters_ai_generate">Generate Chapters with AI</string>
+    <string name="w9v_chapters_ai_generating">Generating chapters with AI Assistant…</string>
+    <string name="w9v_chapters_ai_regenerate">Regenerate</string>
+    <string name="w9v_chapters_ai_clear">Clear</string>
+    <string name="w9v_chapters_open_ai_assistant">Open AI Assistant</string>
     <string name="w9v_entry_landscape">Landscape</string>
     <string name="w9v_entry_landscape_short">Landscape</string>
     <string name="w9v_entry_switch_landscape">Switch to landscape</string>

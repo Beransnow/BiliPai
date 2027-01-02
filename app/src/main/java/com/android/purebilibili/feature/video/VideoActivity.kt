@@ -43,6 +43,7 @@ import com.android.purebilibili.EXTRA_PENDING_NAVIGATION_ROUTE
 import com.android.purebilibili.MainActivity
 import com.android.purebilibili.core.store.SettingsManager
 import com.android.purebilibili.core.store.ContentDisplayPreferences
+import com.android.purebilibili.core.ui.AppStatusPillHost
 import com.android.purebilibili.core.theme.withDensityScale
 import com.android.purebilibili.core.ui.components.LocalContentImageDarkTheme
 import com.android.purebilibili.core.ui.components.LocalContentImageSettings
@@ -72,6 +73,7 @@ import com.android.purebilibili.feature.video.handoff.PlaybackHandoffCodec
 import com.android.purebilibili.feature.video.handoff.PlaybackHandoffPayload
 import com.android.purebilibili.feature.video.handoff.PlaybackHandoffRegistry
 import com.android.purebilibili.feature.video.player.MiniPlayerManager
+import com.android.purebilibili.feature.video.player.applyPipPresentationMetadata
 import com.android.purebilibili.feature.video.player.buildPipPlaybackRemoteActions
 import com.android.purebilibili.feature.video.ui.overlay.LocalVideoWindowReturnCapture
 import com.android.purebilibili.feature.video.ui.overlay.VideoMiniPlayerMotion
@@ -607,6 +609,8 @@ open class VideoActivity : FragmentActivity() {
                     // 与主导航一致：玻璃态下独立播放窗口的对话框也使用统一玻璃表面渲染。
                     com.android.purebilibili.core.ui.LocalAppPopupSurfaceRenderer provides
                         com.android.purebilibili.core.ui.components.BiliPaiPopupSurfaceRenderer,
+                    com.android.purebilibili.core.ui.LocalAppStatusPillGlassSurfaceProvider provides
+                        com.android.purebilibili.core.ui.popup.BiliPaiStatusPillGlassSurfaceProvider,
                     com.android.purebilibili.feature.home.components.cards.LocalHomeCardDynamicTintEnabled provides
                         cardDynamicTintEnabled,
                     com.android.purebilibili.feature.home.components.cards.LocalHomeCardFixedBlurEnabled provides
@@ -665,10 +669,11 @@ open class VideoActivity : FragmentActivity() {
                         }
                     },
                 ) {
-                Box(
+                com.android.purebilibili.core.ui.AppStatusPillBackdropHost(
+                    enabled = !isVideoActivityPip,
                     modifier = androidx.compose.ui.Modifier
                         .fillMaxSize()
-                        .then(foldableRootEffectModifier)
+                        .then(foldableRootEffectModifier),
                 ) {
                 com.android.purebilibili.navigation.AppNavigation(
                     initialVideoRoute = request.toInitialRoute(),
@@ -979,7 +984,8 @@ open class VideoActivity : FragmentActivity() {
         val mini = MiniPlayerManager.getInstance(this)
         return PictureInPictureParams.Builder()
             .setAspectRatio(resolveSafeAndroidPipRational(mini.videoWidth, mini.videoHeight))
-            .setActions(buildPipPlaybackRemoteActions(this, mini.player))
+            .setActions(buildPipPlaybackRemoteActions(this, mini.player, isLiveMode = mini.isLiveMode))
+            .applyPipPresentationMetadata(title = mini.currentTitle, subtitle = mini.currentOwner)
             .apply {
                 mini.resolvePipSourceBoundsPx()?.let(::setSourceRectHint)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

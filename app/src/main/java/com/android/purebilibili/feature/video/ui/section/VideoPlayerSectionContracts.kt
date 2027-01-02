@@ -114,6 +114,7 @@ internal data class VideoPlayerSectionState(
     val subtitleDisplayModePreferenceOverride: SubtitleDisplayMode? = null,
     val moreMenuRequested: Boolean = false,
     val switchKind: PlaybackSwitchKind? = null,
+    val autoPlayOverride: Boolean? = null,
 )
 
 /**

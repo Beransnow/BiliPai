@@ -648,11 +648,14 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
             sessionBlockedCodecs = sessionBlockedCodecs
         )
         val videoSecondCodecPreference = _videoSecondCodecPreference.value
-        val isHevcSupported = com.android.purebilibili.core.util.MediaUtils.isHevcSupportedForPlayback(appContext)
-        val isAv1Supported = resolveEffectiveAv1Support(
-            deviceSupportsAv1 = com.android.purebilibili.core.util.MediaUtils.isAv1SupportedForPlayback(appContext),
-            sessionBlockedCodecs = sessionBlockedCodecs
-        )
+        val (isHevcSupported, isAv1Supported) = withContext(Dispatchers.Default) {
+            val hevc = com.android.purebilibili.core.util.MediaUtils.isHevcSupportedForPlayback(appContext)
+            val av1 = resolveEffectiveAv1Support(
+                deviceSupportsAv1 = com.android.purebilibili.core.util.MediaUtils.isAv1SupportedForPlayback(appContext),
+                sessionBlockedCodecs = sessionBlockedCodecs
+            )
+            hevc to av1
+        }
         val currentPlaybackSpeed = player.playbackParameters.speed
         val result = playbackUseCase.changeQualityFromCache(
             qualityId = current.currentQuality,
@@ -810,6 +813,9 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
     private var companionSource: CompanionSource? = null
     private val _viewPoints = MutableStateFlow<List<ViewPoint>>(emptyList())
     val viewPoints = _viewPoints.asStateFlow()
+    private var aiChapterJob: Job? = null
+    private val _aiChapterState = MutableStateFlow(com.android.purebilibili.feature.video.companion.AiChapterUiState())
+    internal val aiChapterState = _aiChapterState.asStateFlow()
     private data class BpxSubtitleKey(
         val bvid: String,
         val cid: Long,
@@ -2382,7 +2388,14 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
             return suggestion(next.bvid, next.cid, next.title, next.cover, w10bStr(R.string.w10b_up_next, "接下来观看"), queue = nextIndex)
         }
         // Ordinary single videos do not auto-play recommendations; this is an explicit click offer.
-        val feedback = com.android.purebilibili.core.store.TodayWatchFeedbackStore.getSnapshot(context)
+        val feedback = com.android.purebilibili.core.store.TodayWatchFeedbackStore.peekCachedSnapshot()
+            ?: run {
+                val appCtx = context.applicationContext
+                com.android.purebilibili.core.coroutines.AppScope.ioScope.launch {
+                    com.android.purebilibili.core.store.TodayWatchFeedbackStore.getSnapshot(appCtx)
+                }
+                com.android.purebilibili.core.store.TodayWatchFeedbackSnapshot()
+            }
         val next = current.related.firstOrNull {
             it.bvid.isNotBlank() && it.bvid != info.bvid && it.bvid !in feedback.dislikedBvids &&
                 it.owner.mid !in feedback.dislikedCreatorMids &&
@@ -6665,6 +6678,14 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
             "SUB_DBG loadPlayerInfo start: request=$bvid/$cid, token=$requestToken, current=$currentBvid/$currentCid"
         )
         playerInfoJob?.cancel()
+        if (_aiChapterState.value.bvid != bvid || _aiChapterState.value.cid != cid) {
+            aiChapterJob?.cancel()
+            aiChapterJob = null
+            _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+                bvid = bvid,
+                cid = cid,
+            )
+        }
         officialVibrationTrackPlayer.clear()
         _pbpProgressData.value = null
         densityFallbackJob?.cancel()
@@ -6752,12 +6773,68 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                         officialVibrationTrackPlayer.load(bvid, cid, vibrationUrl)
                     }
 
-                    // 1. 处理章节信息
+                    // 1. 处理章节信息（官方章节优先；无官方章节时恢复本账号已缓存的 AI 章节）
                     val points = data.viewPoints
                     companionSource = CompanionSource(bvid, cid, account, data.subtitle?.subtitles.orEmpty(), points)
-                    _viewPoints.value = points
                     if (points.isNotEmpty()) {
+                        aiChapterJob?.cancel()
+                        aiChapterJob = null
+                        _viewPoints.value = points
+                        _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+                            bvid = bvid,
+                            cid = cid,
+                            hasAiGeneratedChapters = false,
+                        )
                         Logger.d("PlayerVM", "📖 Loaded ${points.size} chapter points")
+                    } else {
+                        val cacheKey = com.android.purebilibili.feature.video.companion.AiChapterCacheKey(
+                            bvid = bvid,
+                            cid = cid,
+                            accountScope = com.android.purebilibili.data.repository.videoMetadataAccountScope(),
+                            accountGeneration = account.generation,
+                        )
+                        val cachedAi = appContext?.let { ctx ->
+                            com.android.purebilibili.feature.video.companion.AiChapterCacheStore.getCached(ctx, cacheKey)
+                        } ?: com.android.purebilibili.feature.video.companion.AiChapterCacheStore.peekMemory(cacheKey)
+                        if (cachedAi != null && cachedAi.chapters.isNotEmpty() &&
+                            shouldApplyPlayerInfoResult(
+                                activeRequestToken = currentLoadRequestToken,
+                                resultRequestToken = requestToken,
+                                expectedBvid = bvid,
+                                expectedCid = cid,
+                                currentBvid = currentBvid,
+                                currentCid = currentCid,
+                            )
+                        ) {
+                            _viewPoints.value = cachedAi.chapters
+                            _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+                                bvid = bvid,
+                                cid = cid,
+                                statusMessage = "已恢复 ${cachedAi.chapters.size} 个 AI 章节",
+                                sourceLabel = cachedAi.sourceLabel,
+                                hasAiGeneratedChapters = true,
+                            )
+                        } else if (shouldApplyPlayerInfoResult(
+                                activeRequestToken = currentLoadRequestToken,
+                                resultRequestToken = requestToken,
+                                expectedBvid = bvid,
+                                expectedCid = cid,
+                                currentBvid = currentBvid,
+                                currentCid = currentCid,
+                            )
+                        ) {
+                            _viewPoints.value = emptyList()
+                            _aiChapterState.update { state ->
+                                if (state.bvid == bvid && state.cid == cid && state.isGenerating) {
+                                    state
+                                } else {
+                                    com.android.purebilibili.feature.video.companion.AiChapterUiState(
+                                        bvid = bvid,
+                                        cid = cid,
+                                    )
+                                }
+                            }
+                        }
                     }
                     if (account == TokenManager.accountIdentity.value) {
                         publishLocalSponsorVideoContext(currentState.info, viewPoints = points, account = account)
@@ -6882,6 +6959,10 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                         "SUB_DBG playerInfo failed: bvid=$bvid, cid=$cid, token=$requestToken, err=${e.message}"
                     )
                     _viewPoints.value = emptyList()
+                    _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+                        bvid = bvid,
+                        cid = cid,
+                    )
                     _pbpProgressData.value = null
                     clearSubtitleTracksForCurrentVideo(bvid = bvid, cid = cid)
                 }
@@ -6906,6 +6987,10 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
                     "SUB_DBG playerInfo exception: bvid=$bvid, cid=$cid, token=$requestToken, err=${e.message}"
                 )
                 _viewPoints.value = emptyList()
+                _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+                    bvid = bvid,
+                    cid = cid,
+                )
                 _pbpProgressData.value = null
                 clearSubtitleTracksForCurrentVideo(bvid = bvid, cid = cid)
             }
@@ -8198,6 +8283,253 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
 
     internal fun hasActiveCompanionPlayer(): Boolean = exoPlayer != null
 
+    internal fun hasOfficialOrExternalChaptersForCurrentVideo(): Boolean =
+        com.android.purebilibili.feature.video.companion.hasOfficialOrExternalChapters(_viewPoints.value)
+
+    internal fun cancelAiChapterGeneration() {
+        val current = _uiState.value as? VideoPlaybackUiState.Success
+        val targetBvid = current?.info?.bvid ?: _aiChapterState.value.bvid
+        val targetCid = current?.info?.cid ?: _aiChapterState.value.cid
+        aiChapterJob?.cancel()
+        aiChapterJob = null
+        if (targetBvid.isNotBlank() && targetCid > 0L) {
+            val cacheKey = com.android.purebilibili.feature.video.companion.AiChapterCacheKey(
+                bvid = targetBvid,
+                cid = targetCid,
+                accountScope = com.android.purebilibili.data.repository.videoMetadataAccountScope(),
+                accountGeneration = TokenManager.accountIdentity.value.generation,
+            )
+            com.android.purebilibili.feature.video.companion.AiChapterCacheStore.cancelInFlight(cacheKey)
+        }
+        val hasAi = com.android.purebilibili.feature.video.companion.hasAiGeneratedChapters(_viewPoints.value)
+        _aiChapterState.update { state ->
+            state.copy(
+                bvid = targetBvid,
+                cid = targetCid,
+                isGenerating = false,
+                hasAiGeneratedChapters = hasAi,
+            )
+        }
+    }
+
+    internal fun clearAiGeneratedChapters() {
+        val current = _uiState.value as? VideoPlaybackUiState.Success ?: return
+        val bvid = current.info.bvid
+        val cid = current.info.cid
+        val account = TokenManager.accountIdentity.value
+        val cacheKey = com.android.purebilibili.feature.video.companion.AiChapterCacheKey(
+            bvid = bvid,
+            cid = cid,
+            accountScope = com.android.purebilibili.data.repository.videoMetadataAccountScope(),
+            accountGeneration = account.generation,
+        )
+        com.android.purebilibili.feature.video.companion.AiChapterCacheStore.cancelInFlight(cacheKey)
+        appContext?.let { ctx ->
+            viewModelScope.launch {
+                com.android.purebilibili.feature.video.companion.AiChapterCacheStore.removeCached(ctx, cacheKey)
+            }
+        }
+        _viewPoints.update { existing ->
+            existing.filterNot { com.android.purebilibili.feature.video.companion.isAiGeneratedViewPoint(it) }
+        }
+        _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+            bvid = bvid,
+            cid = cid,
+            hasAiGeneratedChapters = false,
+        )
+    }
+
+    internal fun applyAiGeneratedChapters(
+        bvid: String,
+        cid: Long,
+        chapters: List<ViewPoint>,
+        sourceLabel: String,
+    ): Boolean {
+        val current = _uiState.value as? VideoPlaybackUiState.Success ?: return false
+        if (current.info.bvid != bvid || current.info.cid != cid || currentBvid != bvid || currentCid != cid) {
+            return false
+        }
+        if (chapters.isEmpty() || com.android.purebilibili.feature.video.companion.hasOfficialOrExternalChapters(_viewPoints.value)) {
+            return false
+        }
+        val normalized = chapters.map { point ->
+            if (com.android.purebilibili.feature.video.companion.isAiGeneratedViewPoint(point)) point
+            else point.copy(type = com.android.purebilibili.feature.video.companion.AI_GENERATED_VIEW_POINT_TYPE)
+        }
+        val account = TokenManager.accountIdentity.value
+        val cacheKey = com.android.purebilibili.feature.video.companion.AiChapterCacheKey(
+            bvid = bvid,
+            cid = cid,
+            accountScope = com.android.purebilibili.data.repository.videoMetadataAccountScope(),
+            accountGeneration = account.generation,
+        )
+        com.android.purebilibili.feature.video.companion.AiChapterCacheStore.putCachedMemoryOnly(
+            key = cacheKey,
+            chapters = normalized,
+            sourceLabel = sourceLabel,
+        )
+        appContext?.let { ctx ->
+            viewModelScope.launch {
+                com.android.purebilibili.feature.video.companion.AiChapterCacheStore.putCached(
+                    context = ctx,
+                    key = cacheKey,
+                    chapters = normalized,
+                    sourceLabel = sourceLabel,
+                )
+            }
+        }
+        _viewPoints.value = normalized
+        _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+            bvid = bvid,
+            cid = cid,
+            isGenerating = false,
+            errorMessage = null,
+            statusMessage = "已生成 ${normalized.size} 个 AI 章节，点击可跳转",
+            sourceLabel = sourceLabel,
+            hasAiGeneratedChapters = true,
+        )
+        return true
+    }
+
+    internal fun generateAiChaptersForCurrentVideo(forceRegenerate: Boolean = false) {
+        val app = appContext as? android.app.Application ?: return
+        val current = _uiState.value as? VideoPlaybackUiState.Success ?: return
+        val bvid = current.info.bvid
+        val cid = current.info.cid
+        if (bvid.isBlank() || cid <= 0L) return
+        if (com.android.purebilibili.feature.video.companion.hasOfficialOrExternalChapters(_viewPoints.value)) return
+        val existingState = _aiChapterState.value
+        if (existingState.isGenerating && existingState.bvid == bvid && existingState.cid == cid) return
+
+        val account = TokenManager.accountIdentity.value
+        val accountScope = com.android.purebilibili.data.repository.videoMetadataAccountScope()
+        val cacheKey = com.android.purebilibili.feature.video.companion.AiChapterCacheKey(
+            bvid = bvid,
+            cid = cid,
+            accountScope = accountScope,
+            accountGeneration = account.generation,
+        )
+        if (!forceRegenerate) {
+            val cached = com.android.purebilibili.feature.video.companion.AiChapterCacheStore.peekMemory(cacheKey)
+            if (cached != null && cached.chapters.isNotEmpty()) {
+                _viewPoints.value = cached.chapters
+                _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+                    bvid = bvid,
+                    cid = cid,
+                    statusMessage = "已加载 ${cached.chapters.size} 个 AI 章节",
+                    sourceLabel = cached.sourceLabel,
+                    hasAiGeneratedChapters = true,
+                )
+                return
+            }
+        }
+
+        val initialSnapshot = captureVideoCompanionSnapshot() ?: run {
+            _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+                bvid = bvid,
+                cid = cid,
+                errorMessage = "播放器尚未就绪，请稍后重试。",
+            )
+            return
+        }
+        val officialSummaryText = buildString {
+            val result = current.aiSummary?.modelResult
+            if (result != null && current.aiSummary.code == 0) {
+                if (result.summary.isNotBlank()) appendLine(result.summary.trim())
+                result.outline.forEach { item ->
+                    if (item.title.isNotBlank()) {
+                        append(com.android.purebilibili.feature.video.note.formatVideoNoteTimestamp(item.timestamp))
+                        append(' ')
+                        appendLine(item.title.trim())
+                    }
+                    item.partOutline.forEach { part ->
+                        append(com.android.purebilibili.feature.video.note.formatVideoNoteTimestamp(part.timestamp))
+                        append(' ')
+                        appendLine(part.content.trim())
+                    }
+                }
+            }
+        }.trim().takeIf { it.isNotEmpty() }
+
+        val requestToken = currentLoadRequestToken
+        aiChapterJob?.cancel()
+        _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+            bvid = bvid,
+            cid = cid,
+            isGenerating = true,
+            statusMessage = "正在借助 AI 助手分析字幕与视频信息…",
+            hasAiGeneratedChapters = com.android.purebilibili.feature.video.companion.hasAiGeneratedChapters(_viewPoints.value),
+        )
+        aiChapterJob = viewModelScope.launch {
+            fun isCurrentTarget(): Boolean {
+                val latest = _uiState.value as? VideoPlaybackUiState.Success
+                return currentLoadRequestToken == requestToken &&
+                    currentBvid == bvid &&
+                    currentCid == cid &&
+                    latest?.info?.bvid == bvid &&
+                    latest.info.cid == cid &&
+                    TokenManager.accountIdentity.value.generation == account.generation &&
+                    com.android.purebilibili.data.repository.videoMetadataAccountScope() == accountScope &&
+                    !com.android.purebilibili.feature.video.companion.hasOfficialOrExternalChapters(_viewPoints.value)
+            }
+
+            try {
+                val outcome = com.android.purebilibili.feature.video.companion.AiChapterCacheStore.getOrGenerate(
+                    context = app,
+                    key = cacheKey,
+                    forceRegenerate = forceRegenerate,
+                ) {
+                    com.android.purebilibili.feature.video.companion.generateVideoAiChapters(
+                        app = app,
+                        initialSnapshot = initialSnapshot,
+                        refreshSnapshot = ::captureVideoCompanionSnapshot,
+                        officialSummaryText = officialSummaryText,
+                        isCurrent = {
+                            TokenManager.accountIdentity.value.generation == account.generation &&
+                                com.android.purebilibili.data.repository.videoMetadataAccountScope() == accountScope
+                        },
+                    )
+                }
+                if (!isCurrentTarget()) return@launch
+                when (outcome) {
+                    is com.android.purebilibili.feature.video.companion.AiChapterGenerationOutcome.Success -> {
+                        _viewPoints.value = outcome.chapters
+                        _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+                            bvid = bvid,
+                            cid = cid,
+                            isGenerating = false,
+                            errorMessage = null,
+                            statusMessage = "已生成 ${outcome.chapters.size} 个 AI 章节，点击可跳转",
+                            sourceLabel = outcome.sourceLabel,
+                            hasAiGeneratedChapters = true,
+                        )
+                    }
+                    is com.android.purebilibili.feature.video.companion.AiChapterGenerationOutcome.Failure -> {
+                        _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+                            bvid = bvid,
+                            cid = cid,
+                            isGenerating = false,
+                            errorMessage = outcome.message,
+                            hasAiGeneratedChapters = com.android.purebilibili.feature.video.companion.hasAiGeneratedChapters(_viewPoints.value),
+                        )
+                    }
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                if (isCurrentTarget()) {
+                    _aiChapterState.value = com.android.purebilibili.feature.video.companion.AiChapterUiState(
+                        bvid = bvid,
+                        cid = cid,
+                        isGenerating = false,
+                        errorMessage = error.message?.take(120) ?: "生成章节失败，请稍后重试。",
+                        hasAiGeneratedChapters = com.android.purebilibili.feature.video.companion.hasAiGeneratedChapters(_viewPoints.value),
+                    )
+                }
+            }
+        }
+    }
+
     /**
      * 按需截取当前详情页播放画面并缩放压缩为 JPEG Base64 附件（供用户显式开启多模态视觉伴读时使用）。
      * 音频模式或画面未就绪时安全返回 null，并在后台线程释放原始截图位图。
@@ -8697,7 +9029,11 @@ class VideoPlaybackViewModel(application: Application) : AndroidViewModel(applic
         val selectedCandidates = candidates.filter { it.selected }.distinctBy { it.id }
         if (selectedCandidates.isEmpty()) return
         if (batchDownloadEnqueueJob?.isActive == true) {
-            toast(getApplication<Application>().getString(R.string.w13_dl_enqueueing))
+            AppStatusPillBus.showOrToast(
+                context = getApplication(),
+                message = getApplication<Application>().getString(R.string.w13_dl_enqueueing),
+                replaceKey = "video_batch_download_enqueue",
+            )
             return
         }
 

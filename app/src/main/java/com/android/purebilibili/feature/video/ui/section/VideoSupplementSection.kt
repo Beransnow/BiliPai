@@ -266,6 +266,19 @@ internal fun LandscapeAiSummaryDrawerContent(
                         color = AppContentColors.secondaryText(),
                     )
                 }
+                val aiBridge = com.android.purebilibili.feature.video.companion.LocalVideoAiAssistantBridge.current
+                if (aiBridge?.enabled == true) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    VideoDetailSecondaryButton(onClick = aiBridge.openAssistantForChapters) {
+                        com.android.purebilibili.core.ui.components.AppIcon(
+                            imageVector = Icons.Outlined.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        AppText(stringResource(R.string.w9v_chapters_open_ai_assistant))
+                    }
+                }
             }
         }
     }

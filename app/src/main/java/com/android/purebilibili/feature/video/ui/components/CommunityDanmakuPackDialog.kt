@@ -1,5 +1,6 @@
 package com.android.purebilibili.feature.video.ui.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,7 +31,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.android.purebilibili.R
-import com.android.purebilibili.core.ui.AppAlertDialog
 import com.android.purebilibili.core.ui.AppContentColors
 import com.android.purebilibili.core.ui.AppPredictiveDialog as Dialog
 import com.android.purebilibili.core.ui.AppShapes
@@ -38,6 +38,7 @@ import com.android.purebilibili.core.ui.AppStatusPillBus
 import com.android.purebilibili.core.ui.ContainerLevel
 import com.android.purebilibili.core.ui.LocalAppThemeConfig
 import com.android.purebilibili.core.ui.ModalWindowBlurBehindEffect
+import com.android.purebilibili.core.ui.rememberAppBackIcon
 import com.android.purebilibili.core.ui.components.AppButton
 import com.android.purebilibili.core.ui.components.AppHorizontalDivider
 import com.android.purebilibili.core.ui.components.AppIcon
@@ -59,7 +60,6 @@ import com.android.purebilibili.feature.video.danmaku.MAX_COMMUNITY_PACK_RULES
 import com.android.purebilibili.feature.video.danmaku.convertCommunityDanmakuPackToImportResult
 import com.android.purebilibili.feature.video.danmaku.extractCommunityDanmakuPackId
 import kotlinx.coroutines.launch
-import com.android.purebilibili.core.ui.AppDialogAction
 
 @Composable
 internal fun CommunityDanmakuPackDialog(
@@ -166,7 +166,13 @@ internal fun CommunityDanmakuPackDialog(
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            if (previewPack != null) {
+                previewPack = null
+            } else {
+                onDismiss()
+            }
+        },
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
@@ -186,12 +192,30 @@ internal fun CommunityDanmakuPackDialog(
             tonalElevation = 16.dp,
             shadowElevation = 24.dp,
         ) {
-            Column(
-                modifier = Modifier
-                    .padding(dialogPadding)
-                    .heightIn(max = maxDialogHeight),
-                verticalArrangement = Arrangement.spacedBy(sectionSpacing),
-            ) {
+            AnimatedContent(
+                targetState = previewPack,
+                label = "communityDanmakuPackStep",
+            ) { activePack ->
+                if (activePack != null) {
+                    CommunityPackDetailContent(
+                        pack = activePack,
+                        panelColors = panelColors,
+                        dialogPadding = dialogPadding,
+                        maxDialogHeight = maxDialogHeight,
+                        onBack = { previewPack = null },
+                        onImport = {
+                            previewPack = null
+                            onImportPack(convertCommunityDanmakuPackToImportResult(activePack))
+                            onDismiss()
+                        },
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .padding(dialogPadding)
+                            .heightIn(max = maxDialogHeight),
+                        verticalArrangement = Arrangement.spacedBy(sectionSpacing),
+                    ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -366,20 +390,9 @@ internal fun CommunityDanmakuPackDialog(
                     }
                 }
             }
+                }
+            }
         }
-    }
-
-    previewPack?.let { pack ->
-        CommunityPackDetailDialog(
-            pack = pack,
-            panelColors = panelColors,
-            onImport = {
-                previewPack = null
-                onImportPack(convertCommunityDanmakuPackToImportResult(pack))
-                onDismiss()
-            },
-            onDismiss = { previewPack = null },
-        )
     }
 }
 
@@ -499,11 +512,13 @@ private fun CommunityPackCard(
 }
 
 @Composable
-private fun CommunityPackDetailDialog(
+private fun CommunityPackDetailContent(
     pack: CommunityDanmakuPack,
     panelColors: DanmakuSettingsPanelSurfaceColors,
+    dialogPadding: androidx.compose.ui.unit.Dp,
+    maxDialogHeight: androidx.compose.ui.unit.Dp,
+    onBack: () -> Unit,
     onImport: () -> Unit,
-    onDismiss: () -> Unit,
 ) {
     val sampleLimit = 12
     val samples = remember(pack) {
@@ -515,64 +530,104 @@ private fun CommunityPackDetailDialog(
             }
         }
     }
-    AppAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { AppText(pack.name) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+    Column(
+        modifier = Modifier
+            .padding(dialogPadding)
+            .heightIn(max = maxDialogHeight),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AppIconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .size(32.dp)
+                    .background(panelColors.resetButtonBackgroundColor, CircleShape),
             ) {
-                if (pack.description.isNotBlank()) {
-                    AppText(
-                        text = pack.description,
-                        color = panelColors.supportingColor,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                AppText(
-                    text = stringResource(
-                        R.string.vp_dm_community_counts_fmt,
-                        pack.keywordCount,
-                        pack.regexCount,
-                        pack.userHashCount,
-                    ),
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                AppIcon(
+                    imageVector = rememberAppBackIcon(),
+                    contentDescription = stringResource(R.string.common_cancel),
+                    tint = panelColors.resetButtonColor,
+                    modifier = Modifier.size(18.dp),
                 )
-                if (pack.filters.size > MAX_COMMUNITY_PACK_RULES || pack.regexCount > 0) {
-                    AppText(
-                        text = stringResource(R.string.vp_dm_community_truncate_hint, MAX_COMMUNITY_PACK_RULES),
-                        color = panelColors.supportingColor,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-                AppHorizontalDivider(color = panelColors.dividerColor)
+            }
+            AppText(
+                text = pack.name,
+                color = panelColors.titleColor,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (pack.description.isNotBlank()) {
                 AppText(
-                    text = stringResource(R.string.vp_dm_community_preview_samples, samples.size),
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    text = pack.description,
+                    color = panelColors.supportingColor,
+                    style = MaterialTheme.typography.bodySmall,
                 )
-                samples.forEach { sample ->
-                    AppText(
-                        text = sample,
-                        color = panelColors.supportingColor,
-                        style = MaterialTheme.typography.bodySmall,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
-        },
-        confirmButton = {
-            AppDialogAction(onClick = onImport) {
-                AppText(stringResource(R.string.vp_dm_community_import_action))
+            AppText(
+                text = stringResource(
+                    R.string.vp_dm_community_counts_fmt,
+                    pack.keywordCount,
+                    pack.regexCount,
+                    pack.userHashCount,
+                ),
+                color = panelColors.titleColor,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+            )
+            if (pack.filters.size > MAX_COMMUNITY_PACK_RULES || pack.regexCount > 0) {
+                AppText(
+                    text = stringResource(R.string.vp_dm_community_truncate_hint, MAX_COMMUNITY_PACK_RULES),
+                    color = panelColors.supportingColor,
+                    style = MaterialTheme.typography.labelSmall,
+                )
             }
-        },
-        dismissButton = {
-            AppDialogAction(onClick = onDismiss) {
+            AppHorizontalDivider(color = panelColors.dividerColor)
+            AppText(
+                text = stringResource(R.string.vp_dm_community_preview_samples, samples.size),
+                color = panelColors.titleColor,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+            )
+            samples.forEach { sample ->
+                AppText(
+                    text = sample,
+                    color = panelColors.supportingColor,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            AppOutlinedButton(
+                onClick = onBack,
+                modifier = Modifier.weight(1f),
+            ) {
                 AppText(stringResource(R.string.common_cancel))
             }
-        },
-    )
+            AppButton(
+                onClick = onImport,
+                modifier = Modifier.weight(1f),
+            ) {
+                AppText(stringResource(R.string.vp_dm_community_import_action))
+            }
+        }
+    }
 }
 
 @Composable

@@ -74,6 +74,21 @@ class VideoSettingsPanelActionPolicyTest {
     }
 
     @Test
+    fun landscapePanelActionPill_usesCompactAdaptiveWidthInsteadOfScreenWidth() {
+        val compactPanel = resolveLandscapePlayerActionPillPolicy(panelWidthDp = 380)
+        assertEquals(38, compactPanel.pillHeightDp)
+        assertEquals(0, compactPanel.pillMinWidthDp)
+        assertEquals(12, compactPanel.pillHorizontalPaddingDp)
+        assertEquals(16, compactPanel.pillIconSizeDp)
+        assertEquals(8, compactPanel.rowItemSpacingDp)
+
+        val widePanel = resolveLandscapePlayerActionPillPolicy(panelWidthDp = 460)
+        assertEquals(40, widePanel.pillHeightDp)
+        assertEquals(0, widePanel.pillMinWidthDp)
+        assertEquals(14, widePanel.pillHorizontalPaddingDp)
+    }
+
+    @Test
     fun videoSettingsPanel_exposesLongPressSpeedLockSwitch() {
         val source = File("src/main/java/com/android/purebilibili/feature/video/ui/components/VideoSettingsPanel.kt")
             .readText()

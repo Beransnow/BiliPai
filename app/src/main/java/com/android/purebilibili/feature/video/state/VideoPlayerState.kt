@@ -1409,6 +1409,22 @@ fun rememberVideoPlayerState(
             requestCid = cid
         )
     }
+    // 小窗返回详情页时在首帧组合前同步恢复缓存 UI，避免先闪一帧 Loading 骨架屏再切回正文。
+    remember(bvid, cid, reuseFromMiniPlayerAtEntry, viewModel) {
+        if (reuseFromMiniPlayerAtEntry) {
+            val cachedState = miniPlayerManager.consumeCachedUiState()
+            if (cachedState != null && shouldRestoreCachedUiState(
+                    cachedBvid = cachedState.info.bvid,
+                    cachedCid = cachedState.info.cid,
+                    requestBvid = bvid,
+                    requestCid = cid,
+                )
+            ) {
+                viewModel.restoreUiState(cachedState)
+            }
+        }
+        Unit
+    }
     // Capture before an outgoing/covered detail can mute or pause this same instance.
     // Returning from the playback bar must preserve its play/pause intent rather than
     // reapply the preference for opening a fresh video card.

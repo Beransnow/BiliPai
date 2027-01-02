@@ -355,6 +355,7 @@ internal fun shouldSwitchCollectionVideoInsideCurrentDetailPage(
     currentBvid: String,
     ugcSeason: UgcSeason?,
     fromRecommendation: Boolean = false,
+    externalPlaylistBvids: Collection<String> = emptyList(),
 ): Boolean {
     val normalizedTargetBvid = targetBvid.trim()
     if (normalizedTargetBvid.isBlank()) {
@@ -363,6 +364,7 @@ internal fun shouldSwitchCollectionVideoInsideCurrentDetailPage(
     // 合集内同一稿件的不同分 P 共用 BVID，也必须留在当前详情处理。
     if (normalizedTargetBvid == currentBvid.trim()) return true
     if (fromRecommendation) return false
+    if (externalPlaylistBvids.any { it.trim() == normalizedTargetBvid }) return true
     return ugcSeason
         ?.sections
         .orEmpty()
@@ -419,6 +421,7 @@ internal data class VideoPlayerSectionTarget(
     val sharedElementBvid: String,
     val requestCid: Long,
     val switchKind: PlaybackSwitchKind? = null,
+    val autoPlayOverride: Boolean? = null,
 )
 
 internal fun resolveVideoPlayerSectionTarget(

@@ -839,16 +839,22 @@ internal fun VideoContentSection(
     var showCollectionSheet by remember(info.bvid) { mutableStateOf(false) }
     var showPartsPanel by remember(info.bvid) { mutableStateOf(false) }
     var showAiSummarySheet by remember { mutableStateOf(false) }
-    val companionHost = com.android.purebilibili.feature.video.companion.rememberVideoCompanionHostHandle(
-        bvid = info.bvid,
-        cid = info.cid,
-        videoNoteState = videoNoteState,
-        captureSnapshot = noteActions.onCaptureVideoCompanionSnapshot,
-        hasActivePlayer = noteActions.onHasActiveCompanionPlayer,
-        seekToPositionMs = { targetMs -> onVideoNoteTimestampClick(targetMs) },
-        appendBlocksToDraft = noteActions.onAppendCompanionBlocksToDraft,
-        captureFrame = noteActions.onCaptureVideoCompanionFrame,
-    )
+    val sharedAiBridge = com.android.purebilibili.feature.video.companion.LocalVideoAiAssistantBridge.current
+    val localCompanionHost = if (sharedAiBridge == null) {
+        com.android.purebilibili.feature.video.companion.rememberVideoCompanionHostHandle(
+            bvid = info.bvid,
+            cid = info.cid,
+            videoNoteState = videoNoteState,
+            captureSnapshot = noteActions.onCaptureVideoCompanionSnapshot,
+            hasActivePlayer = noteActions.onHasActiveCompanionPlayer,
+            seekToPositionMs = { targetMs -> onVideoNoteTimestampClick(targetMs) },
+            appendBlocksToDraft = noteActions.onAppendCompanionBlocksToDraft,
+            captureFrame = noteActions.onCaptureVideoCompanionFrame,
+        )
+    } else null
+    val aiCompanionEnabled = sharedAiBridge?.enabled ?: (localCompanionHost?.enabled == true)
+    val openAiCompanion = sharedAiBridge?.openAssistant ?: (localCompanionHost?.openCompanion ?: {})
+    val aiCompanionTriggerModifier = sharedAiBridge?.triggerModifier ?: (localCompanionHost?.triggerModifier ?: Modifier)
     var showNoteListSheet by remember { mutableStateOf(false) }
     var confirmDeleteNote by remember { mutableStateOf(false) }
     val onShareVideoNote: (VideoNoteEditorDocument, Boolean) -> Unit = { document, isDraft ->
@@ -1130,9 +1136,9 @@ internal fun VideoContentSection(
                             aiSummary = aiSummary,
                             aiSummaryPrompt = aiSummaryPrompt,
                             onShowAiSummarySheet = { showAiSummarySheet = true },
-                            showAiCompanion = companionHost.enabled,
-                            onShowAiCompanionSheet = companionHost.openCompanion,
-                            aiCompanionTriggerModifier = companionHost.triggerModifier,
+                            showAiCompanion = aiCompanionEnabled,
+                            onShowAiCompanionSheet = openAiCompanion,
+                            aiCompanionTriggerModifier = aiCompanionTriggerModifier,
                             onShowNoteListSheet = { showNoteListSheet = true },
                             onlineCount = onlineCount,
                             headerSettings = presentationState.headerSettings,
@@ -1426,10 +1432,12 @@ internal fun VideoContentSection(
             inlinePanel = true,
         )
 
-        com.android.purebilibili.feature.video.companion.VideoCompanionOverlayHost(
-            handle = companionHost,
-            onOpenOfficialSummary = { showAiSummarySheet = true },
-        )
+        if (localCompanionHost != null) {
+            com.android.purebilibili.feature.video.companion.VideoCompanionOverlayHost(
+                handle = localCompanionHost,
+                onOpenOfficialSummary = { showAiSummarySheet = true },
+            )
+        }
 
         VideoNoteListSheet(
             visible = showNoteListSheet,

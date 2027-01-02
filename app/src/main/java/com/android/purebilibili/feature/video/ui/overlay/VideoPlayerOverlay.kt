@@ -1247,10 +1247,12 @@ private fun VideoPlayerOverlayContent(
         )
     }
 
+    val aiAssistantBridge = com.android.purebilibili.feature.video.companion.LocalVideoAiAssistantBridge.current
     val playerMenuVisible = showPortraitMore || showPortraitMoreEditor || showPortraitAiSummarySheet || portraitControlMenuRequest != null || pendingVideoShare != null || bottomControlFloatingPanelVisible || showQualityMenu ||
         showSpeedMenu || showRatioMenu || showEpisodeMenu || showEpisodeSourceMenu ||
         showChapterList || showDanmakuSettings || showVideoSettings || showCastDialog ||
-        showSponsorSegments || showEnableSponsorPlugin || showPlayerInformation || danmakuComposerVisible
+        showSponsorSegments || showEnableSponsorPlugin || showPlayerInformation || danmakuComposerVisible ||
+        aiAssistantBridge?.isOpen == true
     // 侧栏仍参与面板交互状态，但不阻止播放器控件超时隐藏。
     val floatingPanelVisible = playerMenuVisible || endDrawerVisible || landscapeCommentPanelVisible
     val latestPanelVisibility by rememberUpdatedState(actions.onFloatingPanelVisibilityChange)
@@ -1798,9 +1800,17 @@ private fun VideoPlayerOverlayContent(
                             showPortraitAiSummarySheet = true
                         }
                     }) else null,
+                    onAiAssistantClick = aiAssistantBridge?.takeIf { it.enabled && bvid.isNotBlank() }?.let { bridge ->
+                        {
+                            onDismissEndDrawer()
+                            if (landscapeCommentPanelVisible) onLandscapeCommentClick?.invoke()
+                            bridge.openAssistant()
+                        }
+                    },
                     commentsVisible = landscapeCommentPanelVisible,
                     relatedVideosVisible = endDrawerVisible && endDrawerInitialTab == 0,
                     aiSummaryVisible = (endDrawerVisible && endDrawerInitialTab == 2) || showPortraitAiSummarySheet,
+                    aiAssistantVisible = aiAssistantBridge?.isOpen == true,
                     onMoreClick = {
                         activeMoreSource = moreSource
                         onDismissEndDrawer()
@@ -2643,6 +2653,7 @@ private fun OverlayPortraitMoreMenuHost(
         ?: cachedPortraitMenuConfiguration
     val lfmtPortraitMenuCtx = androidx.compose.ui.platform.LocalContext.current
     val localizedPortraitTitles = PortraitMoreMenuEntry.entries.associateWith { it.localizedMenuEntryTitle() }
+    val portraitAiBridge = com.android.purebilibili.feature.video.companion.LocalVideoAiAssistantBridge.current
     val actionsByEntry = buildMap<PortraitMoreMenuEntry, PlayerMenuAction> {
         fun add(
             entry: PortraitMoreMenuEntry,
@@ -2732,7 +2743,9 @@ private fun OverlayPortraitMoreMenuHost(
             currentValue = state.currentAspectRatio.localizedDisplayName(),
             action = onShowRatioMenu,
         )
-        if (state.viewPoints.isNotEmpty()) add(PortraitMoreMenuEntry.CHAPTERS, action = onShowChapterList)
+        if (state.viewPoints.isNotEmpty() || (portraitAiBridge?.enabled == true && state.bvid.isNotBlank())) {
+            add(PortraitMoreMenuEntry.CHAPTERS, action = onShowChapterList)
+        }
         if (state.pbpRidgeSamples.isNotEmpty()) {
             add(
                 PortraitMoreMenuEntry.HEATMAP,
@@ -2745,6 +2758,9 @@ private fun OverlayPortraitMoreMenuHost(
         }
         if (state.bvid.isNotBlank()) {
             add(PortraitMoreMenuEntry.AI_SUMMARY, action = onShowPortraitAiSummarySheet)
+            portraitAiBridge?.takeIf { it.enabled }?.let { bridge ->
+                add(PortraitMoreMenuEntry.AI_ASSISTANT, action = bridge.openAssistant)
+            }
         }
         if (state.isFullscreen) add(PortraitMoreMenuEntry.LANDSCAPE, action = actions.onToggleFullscreen)
         if (showCastButton) add(PortraitMoreMenuEntry.CAST, action = onCastClick)
@@ -3193,7 +3209,8 @@ private fun OverlaySecondarySheetsHost(
         )
     }
 
-    if (showChapterList && state.viewPoints.isNotEmpty()) {
+    val chapterAiBridge = com.android.purebilibili.feature.video.companion.LocalVideoAiAssistantBridge.current
+    if (showChapterList && (state.viewPoints.isNotEmpty() || (chapterAiBridge?.enabled == true && state.bvid.isNotBlank()))) {
         OverlayChapterListPanel(
             viewPoints = state.viewPoints,
             progressProvider = displayedProgressProvider,
@@ -3207,6 +3224,8 @@ private fun OverlaySecondarySheetsHost(
             onChapterBarPositionChange = { position ->
                 scope.launch { SettingsManager.setChapterBarPosition(context, position) }
             },
+            currentBvid = state.bvid,
+            currentCid = state.cid,
         )
     }
 

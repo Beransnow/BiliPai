@@ -61,7 +61,7 @@ internal fun VideoDetailPlaybackEventEffects(
             }
         }
     }
-    LaunchedEffect(viewModel, state) {
+    LaunchedEffect(viewModel, state, context) {
         viewModel.toastEvent.collect { message ->
             if (message.mediaKey != null) {
                 val current = viewModel.subjectSnapshot.value
@@ -74,14 +74,23 @@ internal fun VideoDetailPlaybackEventEffects(
                 state.resumeMessage = message
                 return@collect
             }
-            val bulletin = likeBulletinController
-            if (message.presentation == PlayerToastPresentation.LikeFeedback && bulletin != null) {
-                bulletin.show(message = message.message)
-                return@collect
+            val replaceKey = when (message.presentation) {
+                PlayerToastPresentation.CenteredHighlight -> "player_quality_feedback"
+                PlayerToastPresentation.LikeFeedback -> "video_like_feedback"
+                PlayerToastPresentation.Standard,
+                PlayerToastPresentation.PlaybackResume -> "video_playback_feedback"
             }
-            state.popupMessage = message
-            delay(2_000)
-            state.popupMessage = null
+            val pillKind = if (message.presentation == PlayerToastPresentation.LikeFeedback) {
+                com.android.purebilibili.feature.comment.resolveLikeFeedbackPillKind(message.message)
+            } else {
+                null
+            }
+            com.android.purebilibili.core.ui.AppStatusPillBus.showOrToast(
+                context = context,
+                message = message.message,
+                kind = pillKind,
+                replaceKey = replaceKey,
+            )
         }
     }
     if (!isPortraitFullscreen) {

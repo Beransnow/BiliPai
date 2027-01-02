@@ -235,6 +235,8 @@ internal fun OverlayChapterListPanel(
     onShowViewPointsChange: ((Boolean) -> Unit)? = null,
     chapterBarPosition: ChapterBarPosition = ChapterBarPosition.BOTTOM,
     onChapterBarPositionChange: ((ChapterBarPosition) -> Unit)? = null,
+    currentBvid: String = "",
+    currentCid: Long = 0L,
 ) {
     ChapterListPanel(
         viewPoints = viewPoints,
@@ -249,6 +251,8 @@ internal fun OverlayChapterListPanel(
         onShowViewPointsChange = onShowViewPointsChange,
         chapterBarPosition = chapterBarPosition,
         onChapterBarPositionChange = onChapterBarPositionChange,
+        currentBvid = currentBvid,
+        currentCid = currentCid,
     )
 }
 

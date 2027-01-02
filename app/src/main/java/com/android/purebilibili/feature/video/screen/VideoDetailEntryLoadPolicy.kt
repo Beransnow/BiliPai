@@ -9,7 +9,10 @@ internal fun shouldDeferVideoDetailContentUntilEntryTransitionFinished(
     detailShellSharedBoundsEnabled: Boolean,
     isReturningFromDetail: Boolean = false,
     hasNavigationTransitionScope: Boolean = false,
+    reuseFromMiniPlayerWithCachedState: Boolean = false,
 ): Boolean {
+    // 小窗返回详情页且已命中缓存详情时直接展示，避免入场先闪骨架屏再切正文。
+    if (reuseFromMiniPlayerWithCachedState) return false
     // 导航内只由该 entry 的完成锁存放行；全局返回标志不能豁免尚未完成入场的页面。
     if (hasNavigationTransitionScope) return true
     if (isReturningFromDetail) return false

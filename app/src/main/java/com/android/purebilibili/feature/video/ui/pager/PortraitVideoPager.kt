@@ -2994,13 +2994,11 @@ private fun VideoPageItem(
     val favoriteSnackbarHostState = remember { androidx.compose.material3.SnackbarHostState() }
     val showPortraitFeedback: (String) -> Unit = { feedbackMessage ->
         if (feedbackMessage.isNotBlank()) {
-            scope.launch {
-                portraitSnackbarHostState.currentSnackbarData?.dismiss()
-                portraitSnackbarHostState.showSnackbar(
-                    message = feedbackMessage,
-                    duration = androidx.compose.material3.SnackbarDuration.Short,
-                )
-            }
+            com.android.purebilibili.core.ui.AppStatusPillBus.showOrToast(
+                context = context,
+                message = feedbackMessage,
+                replaceKey = "portrait_player_feedback",
+            )
         }
     }
     var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
@@ -3335,6 +3333,10 @@ private fun VideoPageItem(
     // 互动状态
     var showCommentSheet by remember(bvid) { mutableStateOf(false) }
     var showDetailSheet by remember(bvid) { mutableStateOf(false) }
+    var portraitAiAssistantOpen by remember(bvid) { mutableStateOf(false) }
+    var portraitSwipedAiChapters by remember(bvid) {
+        mutableStateOf<List<com.android.purebilibili.data.model.response.ViewPoint>>(emptyList())
+    }
     var detailSheetTransitionActive by remember(bvid) { mutableStateOf(false) }
     var showUpPreview by remember(bvid) { mutableStateOf(false) }
     // 保持 MutableFloatState 引用而非委托直读，使评论/UP 半屏弹窗展开动画只触发 graphicsLayer 更新，
@@ -3656,7 +3658,7 @@ private fun VideoPageItem(
 
     val playerLifecycleState by lifecycleOwner.lifecycle.currentStateAsState()
     val controlsOverlayOpen = showCommentSheet || subReplyState.visible || showDetailSheet || detailSheetTransitionActive ||
-        showUpPreview || anyOverlaySheetExpanding ||
+        showUpPreview || anyOverlaySheetExpanding || portraitAiAssistantOpen ||
         portraitAnyMenuVisible || portraitScreenLocked || portraitComposerVisible ||
         danmakuInputVisible || commentInputVisible
     val portraitOverlayControlsVisible = isCurrentPage && !portraitCleanScreen &&
@@ -3664,7 +3666,7 @@ private fun VideoPageItem(
             portraitOverlayVisible = portraitOverlayVisible,
             showDetailSheet = showDetailSheet || detailSheetTransitionActive,
             otherSheetVisible = showCommentSheet || subReplyState.visible || showUpPreview ||
-                anyOverlaySheetExpanding,
+                anyOverlaySheetExpanding || portraitAiAssistantOpen,
         )
     // 后台音频许可不作为采集许可；仅当前页聚焦且玻璃控件实际可见时录制背景，评论/详情弹窗遮挡或清屏时暂停录制。
     val sampleSurface = playerViewRef?.videoSurfaceView is android.view.SurfaceView && isPlayerReadyForThisVideo
@@ -4770,7 +4772,11 @@ private fun VideoPageItem(
             aiAudioInfo = aiAudioInfo,
             currentAudioLang = currentAudioLanguage,
             videoshotData = currentSuccess?.takeIf { hasMatchingPageState }?.videoshotData,
-            viewPoints = if (hasMatchingPageState) portraitViewPoints else portraitPagePlayerInfo?.viewPoints.orEmpty(),
+            viewPoints = if (hasMatchingPageState) {
+                portraitViewPoints
+            } else {
+                portraitPagePlayerInfo?.viewPoints.orEmpty().ifEmpty { portraitSwipedAiChapters }
+            },
             pbpRidgeSamples = displayedPortraitRidgeSamples,
         )
         val portraitOverlayState = com.android.purebilibili.feature.video.ui.overlay.VideoPlayerOverlayState(
@@ -4869,6 +4875,11 @@ private fun VideoPageItem(
                 fsrSharpness = enhancement.config.fsrSharpness,
                 portraitSingleTapAction = playerInteractionSettings.portraitSingleTapAction,
             )
+        var showPipPermissionDialog by rememberSaveable { mutableStateOf(false) }
+        com.android.purebilibili.feature.video.player.SystemPipPermissionDialog(
+            visible = showPipPermissionDialog,
+            onDismiss = { showPipPermissionDialog = false },
+        )
         val portraitOverlayActions = com.android.purebilibili.feature.video.ui.overlay.VideoPlayerOverlayActions(
                 onToggleVisible = null,
                 onEnterCleanScreen = {
@@ -4925,28 +4936,19 @@ private fun VideoPageItem(
                     onNotInterested(bvid, title, creatorMid, creatorName)
                 },
                 onPipClick = {
-                    val hostActivity = context.findActivity()
-                    if (android.os.Build.VERSION.SDK_INT >= 26 && hostActivity != null &&
-                        hostActivity.packageManager.hasSystemFeature(
-                            android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE
-                        )
-                    ) {
-                        try {
-                            val params = android.app.PictureInPictureParams.Builder()
-                                .setAspectRatio(com.android.purebilibili.core.util.resolveSafeAndroidPipRational(
-                                    exoPlayer.videoSize.width, exoPlayer.videoSize.height
-                                )).build()
-                            if (!hostActivity.enterPictureInPictureMode(params)) {
-                                showPortraitFeedback(context.getString(R.string.w10v_pip_perm_err))
-                            }
-                        } catch (_: IllegalStateException) {
-                            showPortraitFeedback(context.getString(R.string.w10v_pip_temp_unavail))
-                        } catch (_: IllegalArgumentException) {
-                            showPortraitFeedback(context.getString(R.string.w10v_pip_params_unsupported))
-                        }
-                    } else {
-                        showPortraitFeedback(context.getString(R.string.w10v_pip_unsupported))
-                    }
+                    val result = com.android.purebilibili.feature.video.player.requestSystemPictureInPicture(
+                        activity = context.findActivity(),
+                        context = context,
+                        miniPlayerManager = MiniPlayerManager.getInstance(context),
+                        player = exoPlayer,
+                        fallbackPortrait = true,
+                    )
+                    com.android.purebilibili.feature.video.player.handleSystemPipEntryFailure(
+                        result = result,
+                        context = context,
+                        onShowPermissionDialog = { showPipPermissionDialog = true },
+                        onShowFeedback = showPortraitFeedback,
+                    )
                 },
                 onLockToggle = {
                     portraitLockHaptic(com.android.purebilibili.core.util.HapticType.LIGHT)
@@ -5269,9 +5271,23 @@ private fun VideoPageItem(
                         alpha = portraitOverlayMotion?.enterChromeAlpha() ?: 1f
                     },
             ) {
-                com.android.purebilibili.feature.video.ui.overlay.VideoPlayerOverlay(
-                    state = portraitOverlayState,
-                    actions = portraitOverlayActions,
+                com.android.purebilibili.feature.video.companion.PortraitPageOverlayWithAiAssistant(
+                    isCurrentPage = isCurrentPage,
+                    hasMatchingPageState = hasMatchingPageState,
+                    bvid = bvid,
+                    cid = snapshotCid,
+                    aid = activeAid,
+                    upMid = authorMid,
+                    title = title,
+                    detailInfo = portraitDetailInfo,
+                    subtitleTracks = portraitSubtitleTracks,
+                    officialViewPoints = portraitPagePlayerInfo?.viewPoints.orEmpty(),
+                    exoPlayer = exoPlayer,
+                    durationMs = progressDuration,
+                    overlayState = portraitOverlayState,
+                    overlayActions = portraitOverlayActions,
+                    onPageAiChaptersChange = { portraitSwipedAiChapters = it },
+                    onAssistantOpenChange = { portraitAiAssistantOpen = it },
                 )
             }
             PortraitPlaybackWarnings(

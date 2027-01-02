@@ -36,3 +36,29 @@ fun resolveVideoSettingsPanelActionPolicy(
     }
     return basePolicy
 }
+
+/**
+ * 横屏右侧/玻璃设置面板的紧凑操作胶囊规格：
+ * 按实际面板宽度而不是整机横屏宽度计算，避免 360~420dp 的侧面板被误判为超大平板而出现巨型按钮与右侧硬裁切。
+ */
+internal fun resolveLandscapePlayerActionPillPolicy(
+    panelWidthDp: Int,
+): VideoSettingsPanelActionPolicy {
+    return if (panelWidthDp >= 440) {
+        VideoSettingsPanelActionPolicy(
+            rowItemSpacingDp = 8,
+            pillHeightDp = 40,
+            pillMinWidthDp = 0,
+            pillHorizontalPaddingDp = 14,
+            pillIconSizeDp = 16,
+        )
+    } else {
+        VideoSettingsPanelActionPolicy(
+            rowItemSpacingDp = 8,
+            pillHeightDp = 38,
+            pillMinWidthDp = 0,
+            pillHorizontalPaddingDp = 12,
+            pillIconSizeDp = 16,
+        )
+    }
+}

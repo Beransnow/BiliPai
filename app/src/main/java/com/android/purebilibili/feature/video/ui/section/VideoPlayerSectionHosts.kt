@@ -209,13 +209,11 @@ internal fun VideoPlayerGamepadControllerEffect(
                 is GamepadPlayerAction.AdjustBrightness -> {
                     val window = getActivity()?.window ?: return@collect
                     val params = window.attributes
-                    val base = if (params.screenBrightness >= 0f) {
-                        params.screenBrightness
-                    } else {
-                        com.android.purebilibili.core.util.SystemBrightnessController
-                            .readSystemBrightnessFraction(context)
-                    }
-                    params.screenBrightness = (base + action.deltaFraction).coerceIn(0.02f, 1.0f)
+                    val base = com.android.purebilibili.core.util.SystemBrightnessController
+                        .readWindowOrSystemBrightnessFraction(context, params.screenBrightness)
+                    val targetSlider = (base + action.deltaFraction).coerceIn(0.02f, 1.0f)
+                    params.screenBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                        .sliderToWindowBrightness(targetSlider)
                     window.attributes = params
                 }
                 GamepadPlayerAction.ToggleMute -> {

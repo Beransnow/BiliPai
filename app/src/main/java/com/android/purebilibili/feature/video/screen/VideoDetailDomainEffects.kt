@@ -45,16 +45,25 @@ internal fun VideoDetailDomainEffects(
     val likeBulletinController by rememberUpdatedState(
         LocalAppBulletinController.current.takeIf { isVisible },
     )
-    LaunchedEffect(engagementViewModel) {
+    LaunchedEffect(engagementViewModel, context) {
         engagementViewModel.events.collect { event ->
             when (event) {
                 is VideoEngagementEvent.Message -> {
-                    val bulletin = likeBulletinController
-                    if (event.isLikeFeedback && bulletin != null) {
-                        bulletin.show(message = event.text)
+                    val pillKind = if (event.isLikeFeedback) {
+                        com.android.purebilibili.feature.comment.resolveLikeFeedbackPillKind(event.text)
                     } else {
-                        playbackViewModel.toast(event.text)
+                        null
                     }
+                    com.android.purebilibili.core.ui.AppStatusPillBus.showOrToast(
+                        context = context,
+                        message = event.text,
+                        kind = pillKind,
+                        replaceKey = if (event.isLikeFeedback) {
+                            "video_like_feedback"
+                        } else {
+                            "video_engagement_feedback"
+                        },
+                    )
                 }
                 is VideoEngagementEvent.CoinSucceeded -> {
                     if (subjectSnapshotState.value == event.subject &&

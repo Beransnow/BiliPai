@@ -1346,8 +1346,20 @@ internal fun resolveDeterministicSharedContainerAlpha(
     relatedHorizontal: Boolean = false,
     contentOpen: Float = open,
     freeDrag: Boolean = false,
+    keepOpaqueForMiniPlayerReturn: Boolean = false,
 ): DeterministicSharedContainerAlpha {
     val t = open.coerceIn(0f, 1f)
+    if (returning && keepOpaqueForMiniPlayerReturn) {
+        // 落位目标是应用内小窗：拖拽预览全程保持 1f 不透明，绝不在接近小窗尺寸时淡出消失；
+        // 仅在松手提交并收敛至槽位末帧（真实小窗已就位）时让出。
+        return DeterministicSharedContainerAlpha(
+            containerAlpha = if (committedReturn && t <= SHARED_CONTAINER_LANDING_TRIGGER_OPEN) 0f else 1f,
+            contentAlpha = 1f,
+            useSourceSnapshot = false,
+            sourceOverlayAlpha = 0f,
+            sourceCardHidden = false,
+        )
+    }
     if (!hasSourceOverlay) {
         // 源快照层在首帧绘制期尚未就绪（如冷启首次点击或相关推荐点击）时，
         // preparesEnterFrame 首帧（t <= 0.001）必须让目标壳完全透明，避免未加载的黑色播放器与骨架直接盖在来源卡片上。
@@ -1908,6 +1920,7 @@ internal class SettingsSharedContainerBounds(
             committedReturn = committedReturn,
             liveVideoTextureActive = liveVideoTextureActive,
             relatedHorizontal = origin.videoCardSourceLayout == VideoCardSourceLayout.SIDE_BY_SIDE,
+            keepOpaqueForMiniPlayerReturn = origin.redirectsReturnToMiniPlayer,
         )
     }
 
@@ -2047,6 +2060,9 @@ internal fun settingsSharedContainerDestination(
     DisposableEffect(bounds, dualAlphaProxyHolder) {
         origin.sharedBounds = bounds
         onDispose {
+            if (origin.redirectsReturnToMiniPlayer) {
+                origin.onMiniPlayerReturnLanding?.invoke()
+            }
             dualAlphaProxyHolder.release()
             origin.finishNavigationCapture(bounds)
         }
@@ -2124,7 +2140,15 @@ internal fun settingsSharedContainerDestination(
                     )
                 val effectiveDurationScale = motionDurationScale?.scaleFactor ?: 1f
                 val sourceRectForLanding = frame.sourceRect ?: origin.capturedRectInHost
-                if (sourceRectForLanding != null && shouldDispatchSharedContainerReturnLanding(
+                if (origin.redirectsReturnToMiniPlayer &&
+                    committedReturn &&
+                    !bounds.landingDispatched &&
+                    openFraction <= 0.38f
+                ) {
+                    bounds.landingDispatched = true
+                    val landingCallback = origin.onMiniPlayerReturnLanding
+                    view.post { landingCallback?.invoke() }
+                } else if (sourceRectForLanding != null && shouldDispatchSharedContainerReturnLanding(
                         returning = frame.useReturnCurve,
                         committedReturn = committedReturn,
                         hasValidSource = true,
@@ -2149,8 +2173,11 @@ internal fun settingsSharedContainerDestination(
                         hostHeightPx = size.height,
                     )
                     val capturedGeneration = bounds.captureGeneration
+                    val landingCallback = origin.onMiniPlayerReturnLanding
                     view.post {
-                        if (shouldApplySharedContainerReturnLandingPost(
+                        if (origin.redirectsReturnToMiniPlayer) {
+                            landingCallback?.invoke()
+                        } else if (shouldApplySharedContainerReturnLandingPost(
                                 currentSharedBounds = origin.sharedBounds,
                                 expectedBounds = bounds,
                                 currentCaptureGeneration = origin.captureGeneration,
@@ -2518,7 +2545,7 @@ internal fun settingsSharedContainerDestination(
 private fun SettingsSharedContainerOrigin.hasActiveSourceOverlay(
     bounds: SettingsSharedContainerBounds,
 ): Boolean {
-    if (sharedBounds !== bounds) return false
+    if (sharedBounds !== bounds || redirectsReturnToMiniPlayer) return false
     val layer = capturedSourceLayer
     val hasSnapshot = (layer != null && !layer.isReleased) || capturedSourceBitmap != null
     return hasSnapshot && capturedSourceLayerWidth > 1f && capturedSourceLayerHeight > 1f

@@ -1582,7 +1582,40 @@ fun AppNavigation(
             }
             if (nextStack.lastOrNull() != navigation3BackStack.lastOrNull()) {
                 // openId 等会话键在此确定；来源必须绑定最终入栈的完整键。
-                val sharedActivated = sharedSource?.prepareSharedFallback(sessionScopedKey) == true
+                var sharedActivated = sharedSource?.prepareSharedFallback(sessionScopedKey) == true
+                if (!sharedActivated && sessionScopedKey is BiliPaiNavKey.VideoDetail && sharedSource == null) {
+                    val miniAnchor = miniPlayerMotion?.consumeDetailOpenAnchor(
+                        bvid = sessionScopedKey.bvid,
+                        cid = sessionScopedKey.cid,
+                    )
+                    val previousOwner = nextStack.getOrNull(nextStack.lastIndex - 1)
+                    if (miniAnchor != null &&
+                        previousOwner != null &&
+                        navigationSharedSources.hostSize.width > 1 &&
+                        navigationSharedSources.hostSize.height > 1
+                    ) {
+                        val rectInHost = miniAnchor.windowBounds.translate(-navigationSharedSources.hostOrigin)
+                        if (!rectInHost.isEmpty) {
+                            val origin = com.android.purebilibili.feature.settings.SettingsSharedContainerOrigin(
+                                owner = previousOwner,
+                                color = Color.Black,
+                            ).apply {
+                                available = true
+                                topRadius = miniAnchor.cornerRadiusDp.dp
+                                bottomRadius = miniAnchor.cornerRadiusDp.dp
+                                capturedRectInHost = rectInHost
+                                capturedHostSize = navigationSharedSources.hostSize
+                                depthZoomPivot = com.android.purebilibili.feature.settings
+                                    .resolveSourceBiasedDepthPivot(rectInHost, navigationSharedSources.hostSize)
+                                resolveSourceRectInHost = { rectInHost }
+                                videoCardSourceLayout =
+                                    com.android.purebilibili.core.ui.transition.VideoCardSourceLayout.COVER_ONLY
+                            }
+                            navigationSharedSources.sources[sessionScopedKey] = origin
+                            sharedActivated = true
+                        }
+                    }
+                }
                 if (reportTransitionMethod && sharedVideoCardTransitionEnabled) {
                     if (sharedActivated) {
                         com.android.purebilibili.feature.video.SystemVideoCardTransition.recordAndroidSharedOpen()
@@ -2273,6 +2306,7 @@ fun AppNavigation(
             title: String,
             fromExternalLink: Boolean,
             switchDirection: String,
+            initialAutoPlay: Boolean?,
             onNavigationCommitted: (() -> Unit)?,
         ) {
             // 统一兜底：调用方没有显式给出竖屏结论时，用列表预取缓存补全。
@@ -2285,7 +2319,7 @@ fun AppNavigation(
                     fullscreen = fullscreen, startAudio = startAudio, autoPortrait = autoPortrait,
                     resumePositionMs = resumePositionMs, initialVertical = navigationVertical,
                     directPortraitEntry = directPortraitEntry, sourceRoute = sourceRoute,
-                    switchDirection = switchDirection,
+                    switchDirection = switchDirection, initialAutoPlay = initialAutoPlay,
                 ))) {
                 onNavigationCommitted?.invoke()
                 return
@@ -2351,6 +2385,7 @@ fun AppNavigation(
                         title = title,
                         fromExternalLink = fromExternalLink,
                         switchDirection = switchDirection,
+                        initialAutoPlay = initialAutoPlay,
                         onNavigationCommitted = onNavigationCommitted,
                     )
                 }
@@ -2384,6 +2419,7 @@ fun AppNavigation(
                 initialVertical = navigationVertical || morphDirectPortrait,
                 directPortraitEntry = morphDirectPortrait,
                 title = title,
+                autoPlay = initialAutoPlay,
             )
             // 列表/缓存已知竖屏仍直达；未知方向先展示详情，由详情实际信息决定全屏。
             navigateToVideoRouteInNavigation3(
@@ -2416,13 +2452,14 @@ fun AppNavigation(
             title: String = "",
             fromExternalLink: Boolean = false,
             switchDirection: String = "",
+            initialAutoPlay: Boolean? = null,
             onNavigationCommitted: (() -> Unit)? = null,
         ) {
             latestNavigateToVideo.value(
                 bvid, cid, coverUrl, fullscreen, startAudio, autoPortrait,
                 resumePositionMs, initialVertical, directPortraitEntry, sourceRoute,
                 skipPortraitStoryResolution, useRecordedCardSource, pendingTransitionSession, title, fromExternalLink,
-                switchDirection, onNavigationCommitted,
+                switchDirection, initialAutoPlay, onNavigationCommitted,
             )
         }
         fun navigateToHomeVideoInNavigation3Impl(
@@ -3168,15 +3205,71 @@ fun AppNavigation(
                 }
             }
 
+            fun redirectSharedOriginToMiniPlayer(
+                videoKey: BiliPaiNavKey.VideoDetail,
+                destination: BiliPaiNavKey?,
+            ): Boolean {
+                if (!sharedContainerFallbackEnabled || destination is BiliPaiNavKey.VideoDetail) return false
+                val motion = miniPlayerMotion ?: return false
+                val manager = miniPlayerManager ?: return false
+                if (manager.isMiniMode || !manager.shouldShowInAppMiniPlayer()) return false
+                val origin = navigationSharedSources.sources[videoKey] ?: return false
+                if (navigationSharedSources.hostSize.width <= 1 || navigationSharedSources.hostSize.height <= 1) {
+                    return false
+                }
+                val target = motion.initialTarget(
+                    windowWidthDp = windowConfiguration.screenWidthDp,
+                    windowHeightDp = windowConfiguration.screenHeightDp,
+                    density = windowDensity,
+                    layoutDirection = windowLayoutDirection,
+                    videoAspectRatio = manager.videoAspectRatio,
+                    cardLeftPx = CardPositionManager.lastClickedCardBounds?.left,
+                    entryFromLeft = manager.entryFromLeft,
+                    preferredWidthDp = manager.lastMiniPlayerWidthDp,
+                    preferredDockOnLeft = manager.lastMiniPlayerDockOnLeft,
+                    preferredVerticalFraction = manager.lastMiniPlayerVerticalFraction,
+                    cornerRadiusDp = { layout ->
+                        com.android.purebilibili.feature.video.ui.overlay.resolveMiniPlayerOverlayShellVisual(
+                            layout,
+                            miniPlayerChromeProfile,
+                        ).cardCornerRadiusDp
+                    },
+                ) ?: return false
+                val miniRectInHost = target.bounds.translate(-navigationSharedSources.hostOrigin)
+                if (miniRectInHost.isEmpty) return false
+                val cornerDp = (target.cornerRadiusPx / windowDensity.density).dp
+                origin.available = true
+                origin.topRadius = cornerDp
+                origin.bottomRadius = cornerDp
+                origin.capturedRectInHost = miniRectInHost
+                origin.capturedHostSize = navigationSharedSources.hostSize
+                origin.depthZoomPivot = com.android.purebilibili.feature.settings
+                    .resolveSourceBiasedDepthPivot(miniRectInHost, navigationSharedSources.hostSize)
+                origin.resolveSourceRectInHost = { miniRectInHost }
+                origin.videoCardSourceLayout =
+                    com.android.purebilibili.core.ui.transition.VideoCardSourceLayout.COVER_ONLY
+                origin.redirectsReturnToMiniPlayer = true
+                origin.onMiniPlayerReturnLanding = { motion.completeSharedContainerMiniLanding() }
+                return true
+            }
+
             fun startMiniPlayerExit(
                 videoKey: BiliPaiNavKey.VideoDetail,
                 targetKey: BiliPaiNavKey?,
                 popAction: () -> Unit,
-            ): Boolean = startAutomaticMiniPlayerHandoff(
-                targetKey = targetKey,
-                stillLeavingSource = { navigation3BackStack.lastOrNull() == videoKey },
-                onCommit = { commitVideoDetailExit(videoKey, targetKey, popAction = popAction) },
-            )
+            ): Boolean {
+                // 共享容器已绑定当前详情页时，直接将共享容器落点重定向到小窗矩形，
+                // 让整个详情页带着活视频一体缩拢成小窗，避免顶层静态截帧 Canvas 造成冻帧与割裂。
+                if (redirectSharedOriginToMiniPlayer(videoKey, targetKey)) {
+                    miniPlayerMotion?.beginSharedContainerMiniLanding()
+                    return false
+                }
+                return startAutomaticMiniPlayerHandoff(
+                    targetKey = targetKey,
+                    stillLeavingSource = { navigation3BackStack.lastOrNull() == videoKey },
+                    onCommit = { commitVideoDetailExit(videoKey, targetKey, popAction = popAction) },
+                )
+            }
 
             fun startVideoDetailExit(
                 videoKey: BiliPaiNavKey.VideoDetail,
@@ -3193,9 +3286,10 @@ fun AppNavigation(
             fun popVideoDetailWithSharedReturnState(
                 videoKey: BiliPaiNavKey.VideoDetail,
                 targetKey: BiliPaiNavKey?,
+                allowPlaybackHandoff: Boolean = true,
                 popAction: () -> Unit,
             ) {
-                if (!startVideoDetailExit(videoKey, targetKey, popAction)) {
+                if (!allowPlaybackHandoff || !startVideoDetailExit(videoKey, targetKey, popAction)) {
                     commitVideoDetailExit(videoKey, targetKey, popAction = popAction)
                 }
             }
@@ -3209,6 +3303,9 @@ fun AppNavigation(
                 val source = navigation3BackStack.lastOrNull() as? BiliPaiNavKey.VideoDetail ?: return false
                 val destination = navigation3BackStack.getOrNull(navigation3BackStack.lastIndex - 1)
                 if (destination is BiliPaiNavKey.VideoDetail) return false
+                if (redirectSharedOriginToMiniPlayer(source, destination)) {
+                    return false
+                }
                 val motion = miniPlayerMotion ?: return false
                 val manager = miniPlayerManager ?: return false
                 val player = manager.player ?: return false
@@ -4852,6 +4949,8 @@ fun AppNavigation(
                                 .resolveVideoNavigationIsVertical(options)
                             val switchDirection = com.android.purebilibili.feature.video.screen
                                 .resolveVideoNavigationSwitchDirection(options)
+                            val initialAutoPlay = com.android.purebilibili.feature.video.screen
+                                .resolveVideoNavigationAutoPlay(options)
                             navigateToVideoInNavigation3(
                                 bvid = vid,
                                 cid = targetCid,
@@ -4860,6 +4959,7 @@ fun AppNavigation(
                                 initialVertical = isVertical ?: false,
                                 sourceRoute = "video/${videoKey.bvid}",
                                 switchDirection = switchDirection,
+                                initialAutoPlay = initialAutoPlay,
                                 onNavigationCommitted = onCommitted,
                             )
                         },
@@ -5015,6 +5115,8 @@ fun AppNavigation(
                                     sourceRoute = "video/${videoKey.bvid}",
                                     switchDirection = com.android.purebilibili.feature.video.screen
                                         .resolveVideoNavigationSwitchDirection(options),
+                                    initialAutoPlay = com.android.purebilibili.feature.video.screen
+                                        .resolveVideoNavigationAutoPlay(options),
                                 )
                                 // 分栏由当前宿主同步接管，同一媒体无需触发离场。
                                 if (targetKey.bvid == videoKey.bvid && targetKey.cid == videoKey.cid) return@companionClick
@@ -8007,6 +8109,8 @@ private fun AppNavigationChromeCompositionLocals(
             videoCardSourceTrackingEnabled,
         com.android.purebilibili.core.ui.LocalAppPopupSurfaceRenderer provides
             com.android.purebilibili.core.ui.components.BiliPaiPopupSurfaceRenderer,
+        com.android.purebilibili.core.ui.LocalAppStatusPillGlassSurfaceProvider provides
+            com.android.purebilibili.core.ui.popup.BiliPaiStatusPillGlassSurfaceProvider,
         com.android.purebilibili.core.ui.blur.LocalFloatingChromeBackdrop provides
             bottomBarBackdrop,
         com.android.purebilibili.core.ui.blur.LocalFloatingChromeBackdropDemand provides
@@ -8160,7 +8264,8 @@ private fun rememberLiveRoomExit(
             if (latestRoom.value() === room) {
                 val owner = latestManager.value
                 val roomId = room.roomId.toLongOrNull() ?: 0L
-                val retained = owner?.prepareLiveMiniPlayerOnExit(roomId, enabled) == true
+                val alreadyInMini = owner?.isMiniMode == true && owner.isLiveMode && owner.currentRoomId == roomId
+                val retained = alreadyInMini || owner?.prepareLiveMiniPlayerOnExit(roomId, enabled) == true
                 if (!retained && owner?.isLiveMode == true && owner.currentRoomId == roomId) {
                     owner.markLeavingByNavigation(forceStop = true)
                 }

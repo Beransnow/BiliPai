@@ -654,6 +654,7 @@ internal fun shouldAcceptLiveOverlayDanmaku(
     snapshot: LiveDanmakuFilterSnapshot,
 ): Boolean {
     if (!snapshot.renderingActive) return false
+    if (item.isSystem) return false
     if (item.isSuperChat && !snapshot.typeFilter.allowSpecial) {
         return false
     }

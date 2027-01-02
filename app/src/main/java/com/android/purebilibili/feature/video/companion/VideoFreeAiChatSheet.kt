@@ -112,6 +112,8 @@ internal fun VideoFreeAiChatSheet(
     onSeekTimestampSec: (Long) -> Unit,
     onBlockedSeek: (String) -> Unit = {},
     onAppendToDraft: (Long) -> Unit,
+    onGenerateChapters: () -> Unit = {},
+    onApplyTurnChapters: (Long) -> Unit = {},
 ) {
     if (!state.visible) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -133,7 +135,10 @@ internal fun VideoFreeAiChatSheet(
         (insight?.ready ?: state.draft.isNotBlank())
     val keyboard = LocalSoftwareKeyboardController.current
     val configured = state.config?.isReady == true
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.85f).dp
+    val config = LocalConfiguration.current
+    val isLandscape = config.screenWidthDp > config.screenHeightDp
+    var landscapeContextExpanded by remember(isLandscape) { mutableStateOf(!isLandscape) }
+    val maxHeight = (config.screenHeightDp * if (isLandscape) 0.92f else 0.85f).dp
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri ->
@@ -200,6 +205,9 @@ internal fun VideoFreeAiChatSheet(
                 config = state.config,
                 nativeSpec = activeSpec,
                 estimatedContextTokens = estimatedContextTokens,
+                compactLandscape = isLandscape,
+                contextExpanded = landscapeContextExpanded,
+                onToggleContextExpanded = { landscapeContextExpanded = !landscapeContextExpanded },
                 hasTurns = visibleTurns.isNotEmpty(),
                 hasHistory = state.sessions.isNotEmpty(),
                 historyExpanded = historyDrawerExpanded,
@@ -253,6 +261,11 @@ internal fun VideoFreeAiChatSheet(
                             configured = configured,
                             hasSubtitles = state.subtitleCount > 0,
                             spoilerSafe = state.spoilerSafe,
+                            canGenerateChapters = state.canGenerateChapters,
+                            onGenerateChapters = {
+                                keyboard?.hide()
+                                onGenerateChapters()
+                            },
                             onPickPrompt = { prompt ->
                                 if (configured) {
                                     keyboard?.hide()
@@ -267,6 +280,7 @@ internal fun VideoFreeAiChatSheet(
                     items(reversedVisibleTurns, key = { it.id }, contentType = { "turn" }) { turn ->
                         VideoFreeChatTurnCard(
                             turn = turn,
+                            canApplyChapters = !state.hasOfficialChapters && turn.parsedChapters.size >= 2,
                             contextWindowTokens = activeSpec?.contextWindowTokens,
                             onSeekTimestampSec = onSeekTimestampSec,
                             onBlockedSeek = onBlockedSeek,
@@ -277,6 +291,7 @@ internal fun VideoFreeAiChatSheet(
                                 }
                             },
                             onAppendToDraft = { onAppendToDraft(turn.id) },
+                            onApplyChapters = { onApplyTurnChapters(turn.id) },
                         )
                     }
                 }
@@ -330,32 +345,39 @@ internal fun VideoFreeAiChatSheet(
                     }
                 }
 
-                VideoFreeChatContextCapsules(
-                    positionMs = state.snapshot?.positionMs,
-                    loadingSubtitles = state.loadingSubtitles,
-                    subtitleCount = state.subtitleCount,
-                    spoilerSafe = state.spoilerSafe,
-                    activeInsightKind = insight?.kind,
-                    insightDrawerExpanded = insightDrawerExpanded,
-                    attachVideoInfo = state.attachVideoInfo,
-                    attachSubtitles = state.attachSubtitles,
-                    generating = state.generating,
-                    onToggleSpoilerSafe = {
-                        insightDrawerExpanded = false
-                        onToggleSpoilerSafe()
-                    },
-                    onToggleInsightDrawer = {
-                        if (state.spoilerSafe) {
+                if (landscapeContextExpanded) {
+                    VideoFreeChatContextCapsules(
+                        positionMs = state.snapshot?.positionMs,
+                        loadingSubtitles = state.loadingSubtitles,
+                        subtitleCount = state.subtitleCount,
+                        spoilerSafe = state.spoilerSafe,
+                        canGenerateChapters = state.canGenerateChapters && configured,
+                        activeInsightKind = insight?.kind,
+                        insightDrawerExpanded = insightDrawerExpanded,
+                        attachVideoInfo = state.attachVideoInfo,
+                        attachSubtitles = state.attachSubtitles,
+                        generating = state.generating,
+                        onGenerateChapters = {
                             keyboard?.hide()
-                            val peaksSelected = insight?.kind == CompanionInsightKind.PEAKS
-                            onSelectInsight(if (peaksSelected) null else CompanionInsightKind.PEAKS)
-                        } else {
-                            insightDrawerExpanded = !insightDrawerExpanded
-                        }
-                    },
-                    onToggleVideoInfo = onToggleVideoInfo,
-                    onToggleSubtitles = onToggleSubtitles,
-                )
+                            onGenerateChapters()
+                        },
+                        onToggleSpoilerSafe = {
+                            insightDrawerExpanded = false
+                            onToggleSpoilerSafe()
+                        },
+                        onToggleInsightDrawer = {
+                            if (state.spoilerSafe) {
+                                keyboard?.hide()
+                                val peaksSelected = insight?.kind == CompanionInsightKind.PEAKS
+                                onSelectInsight(if (peaksSelected) null else CompanionInsightKind.PEAKS)
+                            } else {
+                                insightDrawerExpanded = !insightDrawerExpanded
+                            }
+                        },
+                        onToggleVideoInfo = onToggleVideoInfo,
+                        onToggleSubtitles = onToggleSubtitles,
+                    )
+                }
 
                 VideoFreeChatComposer(
                     state = state,
@@ -506,6 +528,9 @@ private fun VideoFreeChatHeader(
     config: com.android.purebilibili.core.ai.AiSharedModelConfig?,
     nativeSpec: com.android.purebilibili.core.ai.AiModelNativeSpec?,
     estimatedContextTokens: Int,
+    compactLandscape: Boolean = false,
+    contextExpanded: Boolean = true,
+    onToggleContextExpanded: () -> Unit = {},
     hasTurns: Boolean,
     hasHistory: Boolean,
     historyExpanded: Boolean,
@@ -563,19 +588,29 @@ private fun VideoFreeChatHeader(
                 } else {
                     "尚未配置 API Key"
                 }
-                AppText(
-                    text = sub,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AppContentColors.secondaryText(),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (!compactLandscape) {
+                    AppText(
+                        text = sub,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AppContentColors.secondaryText(),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
+            if (compactLandscape) {
+                AiChatComposerPill(
+                    label = if (contextExpanded) "收起选项" else "上下文",
+                    selected = contextExpanded,
+                    enabled = true,
+                    onClick = onToggleContextExpanded,
+                )
+            }
             if (hasHistory) {
                 AppIconButton(
                     enabled = !generating,
@@ -703,6 +738,8 @@ private fun VideoFreeChatEmptyState(
     configured: Boolean,
     hasSubtitles: Boolean,
     spoilerSafe: Boolean,
+    canGenerateChapters: Boolean,
+    onGenerateChapters: () -> Unit,
     onPickPrompt: (String) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -710,7 +747,7 @@ private fun VideoFreeChatEmptyState(
             text = if (spoilerSafe) {
                 "防剧透已开启。只分析已播放范围内的字幕和高能点，暂不附带旧对话、图片、评论或弹幕原文。"
             } else if (configured) {
-                "可对照热评与最新评论，查找高能点，或解释刚才的弹幕梗。样本可先预览再发送。"
+                "可对照热评与最新评论，查找高能点，解释弹幕梗，或为无章节视频自动生成可跳转的章节要点。"
             } else {
                 "请先前往「设置 → 插件中心 → BiliPai AI」导入你自己的 API Key，即可在任意视频页自由提问。"
             },
@@ -730,6 +767,14 @@ private fun VideoFreeChatEmptyState(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (canGenerateChapters) {
+                    AppOutlinedButton(
+                        onClick = onGenerateChapters,
+                        modifier = Modifier.heightIn(min = 40.dp),
+                    ) {
+                        AppText("生成章节要点并同步进度条", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 prompts.forEach { prompt ->
                     AppOutlinedButton(
                         onClick = { onPickPrompt(prompt) },
@@ -805,11 +850,13 @@ private fun VideoFreeChatContextCapsules(
     loadingSubtitles: Boolean,
     subtitleCount: Int,
     spoilerSafe: Boolean,
+    canGenerateChapters: Boolean,
     activeInsightKind: CompanionInsightKind?,
     insightDrawerExpanded: Boolean,
     attachVideoInfo: Boolean,
     attachSubtitles: Boolean,
     generating: Boolean,
+    onGenerateChapters: () -> Unit,
     onToggleSpoilerSafe: () -> Unit,
     onToggleInsightDrawer: () -> Unit,
     onToggleVideoInfo: () -> Unit,
@@ -852,6 +899,17 @@ private fun VideoFreeChatContextCapsules(
                 )
             }
         }
+        if (canGenerateChapters) {
+            item(key = "cap_gen_chapters", contentType = "action") {
+                AiChatComposerPill(
+                    label = "生成章节要点",
+                    selected = false,
+                    enabled = !generating,
+                    icon = settingsAssistantIcon(),
+                    onClick = onGenerateChapters,
+                )
+            }
+        }
         item(key = "cap_insights", contentType = "toggle") {
             AiChatComposerPill(
                 label = insightChipLabel,
@@ -888,11 +946,13 @@ private fun VideoFreeChatContextCapsules(
 @Composable
 private fun VideoFreeChatTurnCard(
     turn: VideoFreeChatTurn,
+    canApplyChapters: Boolean = false,
     contextWindowTokens: Int? = null,
     onSeekTimestampSec: (Long) -> Unit,
     onBlockedSeek: (String) -> Unit,
     onAskFollowup: (String) -> Unit,
     onAppendToDraft: () -> Unit,
+    onApplyChapters: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val accent = AppContentColors.accent()
@@ -1043,6 +1103,19 @@ private fun VideoFreeChatTurnCard(
                             enabled = !turn.appendedToDraft,
                             onClick = onAppendToDraft,
                         )
+                        if (canApplyChapters) {
+                            AiChatMiniActionButton(
+                                icon = if (turn.chaptersAppliedToPlayer) {
+                                    rememberSettingsVector(R.drawable.ph_check_24, R.drawable.ms_check_24)
+                                } else {
+                                    settingsAssistantIcon()
+                                },
+                                label = if (turn.chaptersAppliedToPlayer) "已同步章节" else "同步到进度条章节",
+                                tint = if (turn.chaptersAppliedToPlayer) accent else AppContentColors.secondaryText(),
+                                enabled = !turn.chaptersAppliedToPlayer,
+                                onClick = onApplyChapters,
+                            )
+                        }
                     }
                 }
             }

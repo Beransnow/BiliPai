@@ -66,7 +66,7 @@
     <string name="w9v_comment">评论</string>
     <string name="w9v_comment_section">评论区</string>
     <string name="w9v_follow">关注</string>
-    <string name="w9v_follow_plus">+ 关注</string>
+    <string name="w9v_follow_plus">关注</string>
     <string name="w9v_followed">已关注</string>
     <string name="w9v_follow_pending">待确认</string>
     <string name="w9v_follow_status_pending">关注状态尚未确认</string>
@@ -342,6 +342,15 @@
     <string name="w9v_entry_heatmap">高能进度条</string>
     <string name="w9v_entry_related">相关推荐</string>
     <string name="w9v_entry_ai_summary">AI 总结</string>
+    <string name="w9v_entry_ai_assistant">AI 助手</string>
+    <string name="w9v_chapters_ai_badge">AI 生成</string>
+    <string name="w9v_chapters_empty_title">当前视频暂无官方章节要点</string>
+    <string name="w9v_chapters_empty_hint">可借助 AI 助手结合字幕与视频信息自动生成章节要点并支持跳转</string>
+    <string name="w9v_chapters_ai_generate">AI 生成章节要点</string>
+    <string name="w9v_chapters_ai_generating">正在借助 AI 助手生成章节要点…</string>
+    <string name="w9v_chapters_ai_regenerate">重新生成</string>
+    <string name="w9v_chapters_ai_clear">清除</string>
+    <string name="w9v_chapters_open_ai_assistant">打开 AI 助手</string>
     <string name="w9v_entry_landscape">横屏播放</string>
     <string name="w9v_entry_landscape_short">横屏</string>
     <string name="w9v_entry_switch_landscape">切换横屏</string>

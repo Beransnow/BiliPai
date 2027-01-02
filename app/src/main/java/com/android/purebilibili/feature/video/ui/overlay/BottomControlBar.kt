@@ -546,12 +546,14 @@ fun BottomControlBar(
                                 onClick = { localMenu = PlayerControlAnchor.ENHANCEMENT },
                             )
                         }
-                        if (!simplifiedPortrait && viewPoints.isNotEmpty()) {
+                        val aiAssistantBridge = com.android.purebilibili.feature.video.companion.LocalVideoAiAssistantBridge.current
+                        if (!simplifiedPortrait && (viewPoints.isNotEmpty() || aiAssistantBridge?.enabled == true)) {
                             PlayerControlIconAction(
                                 icon = Icons.AutoMirrored.Filled.ViewList, description = stringResource(R.string.w9v_chapters_title),
                                 width = slotWidth, height = 30.dp, onClick = onChapterClick,
-                                onLongClick = onViewPointsToggle,
-                                dimmed = !showViewPoints, selected = showViewPoints,
+                                onLongClick = if (viewPoints.isNotEmpty()) onViewPointsToggle else null,
+                                dimmed = viewPoints.isNotEmpty() && !showViewPoints,
+                                selected = viewPoints.isNotEmpty() && showViewPoints,
                                 modifier = anchor(PlayerControlAnchor.CHAPTERS, "player_chapter_action"),
                             )
                         }

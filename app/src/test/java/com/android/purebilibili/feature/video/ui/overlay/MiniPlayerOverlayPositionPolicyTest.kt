@@ -258,4 +258,67 @@ class MiniPlayerOverlayPositionPolicyTest {
         assertEquals(0f, decision.initialVelocityY, 0.001f)
     }
 
+    @Test
+    fun centeredResize_preservesCardCenterInsideBounds() {
+        val result = resolveMiniPlayerCenteredResizeOffset(
+            offsetX = 300f,
+            offsetY = 600f,
+            oldWidthPx = 400f,
+            oldHeightPx = 225f,
+            newWidthPx = 500f,
+            newHeightPx = 281f,
+            screenWidthPx = 1080f,
+            screenHeightPx = 2400f,
+            outerPaddingPx = 24f,
+            topInsetPx = 50f,
+            bottomInsetPx = 100f,
+        )
+
+        assertEquals(250f, result.x, 0.001f)
+        assertEquals(572f, result.y, 0.001f)
+    }
+
+    @Test
+    fun rubberBandOffsetX_appliesDampedOvershootOutsideBoundsOnly() {
+        assertEquals(120f, resolveMiniPlayerRubberBandOffsetX(120f, 24f, 636f, 60f), 0.001f)
+
+        val leftPull = resolveMiniPlayerRubberBandOffsetX(-36f, 24f, 636f, 60f)
+        assertTrue(leftPull < 24f)
+        assertTrue(leftPull > 24f - 60f)
+
+        val rightPull = resolveMiniPlayerRubberBandOffsetX(756f, 24f, 636f, 60f)
+        assertTrue(rightPull > 636f)
+        assertTrue(rightPull < 636f + 60f)
+
+        assertEquals(24f, resolveMiniPlayerRubberBandOffsetX(Float.NaN, 24f, 636f, 60f), 0.001f)
+    }
+
+    @Test
+    fun initialOffset_respectsRememberedDockSideAndVerticalFraction() {
+        val fraction = resolveMiniPlayerVerticalFraction(
+            offsetY = 500f,
+            screenHeightPx = 2400f,
+            miniPlayerHeightPx = 240f,
+            outerPaddingPx = 24f,
+            topInsetPx = 50f,
+            bottomInsetPx = 100f,
+        )
+        val restored = resolveMiniPlayerInitialOverlayOffset(
+            cardLeftPx = 760f,
+            entryFromLeft = false,
+            screenWidthPx = 1080f,
+            screenHeightPx = 2400f,
+            miniPlayerWidthPx = 420f,
+            miniPlayerHeightPx = 240f,
+            outerPaddingPx = 24f,
+            topInsetPx = 50f,
+            bottomInsetPx = 100f,
+            preferredDockOnLeft = true,
+            preferredVerticalFraction = fraction,
+        )
+
+        assertEquals(24f, restored.x, 0.001f)
+        assertEquals(500f, restored.y, 0.5f)
+    }
+
 }

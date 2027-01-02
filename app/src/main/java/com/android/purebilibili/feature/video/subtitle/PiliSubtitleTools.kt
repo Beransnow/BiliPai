@@ -399,7 +399,7 @@ fun rememberPiliSubtitleTools(
         onTimingSettings = { showTiming = true },
         isFullscreen = isFullscreen,
     )
-    if (showTiming) AlertDialog(
+    if (showTiming) com.android.purebilibili.core.ui.AppAlertDialog(
         onDismissRequest = { showTiming = false }, title = { Text(stringResource(R.string.w10b_subtitle_offset_title)) },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
             Text(stringResource(R.string.w10b_subtitle_offset_desc_fmt, session.timeOffsetMs))
@@ -411,7 +411,7 @@ fun rememberPiliSubtitleTools(
             }
         } }, confirmButton = { com.android.purebilibili.core.ui.AppDialogAction(onClick = { showTiming = false }) { Text(stringResource(R.string.w10b_done)) } }
     )
-    if (showExport) AlertDialog(
+    if (showExport) com.android.purebilibili.core.ui.AppAlertDialog(
         onDismissRequest = { showExport = false }, title = { Text(stringResource(R.string.w10b_save_subtitle_title)) },
         text = { Column(Modifier.verticalScroll(rememberScrollState())) {
             if (availableNativeTracks.isEmpty() && session.importedTracks.isEmpty()) Text(stringResource(R.string.w10b_no_exportable_subtitles))

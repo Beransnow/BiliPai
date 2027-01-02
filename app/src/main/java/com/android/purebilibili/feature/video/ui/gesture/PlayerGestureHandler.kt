@@ -128,7 +128,8 @@ class PlayerGestureState(
                 currentBrightness = gestureValue
                 (context as? Activity)?.window?.let { window ->
                     val params = window.attributes
-                    params.screenBrightness = gestureValue
+                    params.screenBrightness = com.android.purebilibili.core.util.SystemBrightnessController
+                        .sliderToWindowBrightness(gestureValue)
                     window.attributes = params
                 }
                 return gestureValue

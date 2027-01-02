@@ -107,6 +107,7 @@ internal fun resolveStandardVideoRoute(
     initialVertical: Boolean = false,
     directPortraitEntry: Boolean = false,
     title: String = "",
+    autoPlay: Boolean? = null,
 ): String {
     val encodedCover = URLEncoder.encode(coverUrl, StandardCharsets.UTF_8.toString())
     return VideoRoute.resolveVideoRoutePath(
@@ -122,6 +123,7 @@ internal fun resolveStandardVideoRoute(
         initialVertical = initialVertical,
         directPortraitEntry = directPortraitEntry,
         title = title,
+        autoPlay = autoPlay,
     )
 }
 

@@ -75,6 +75,57 @@ class VideoPlayerCoverPolicyTest {
     }
 
     @Test
+    fun switchingEpisodesAfterSessionPlaybackOrWithRouteAutoPlayDoesNotTrapCover() {
+        val initialEntry = resolveEffectiveAutoPlayForCurrentMedia(
+            autoPlayOnOpenEnabled = false,
+            autoPlayOverride = null,
+            hasPlayedAnyMediaInSession = false,
+        )
+        assertFalse(initialEntry)
+        assertTrue(
+            shouldKeepCoverForManualStart(
+                playWhenReady = false,
+                currentPositionMs = 0L,
+                autoPlayEnabled = initialEntry,
+                hasManualStartPlaybackIntent = false,
+                hasPlayedCurrentMedia = false,
+            ),
+        )
+
+        val nextEpisodeInSession = resolveEffectiveAutoPlayForCurrentMedia(
+            autoPlayOnOpenEnabled = false,
+            autoPlayOverride = null,
+            hasPlayedAnyMediaInSession = true,
+        )
+        assertTrue(nextEpisodeInSession)
+        assertFalse(
+            shouldKeepCoverForManualStart(
+                playWhenReady = false,
+                currentPositionMs = 0L,
+                autoPlayEnabled = nextEpisodeInSession,
+                hasManualStartPlaybackIntent = false,
+                hasPlayedCurrentMedia = false,
+            ),
+        )
+
+        val explicitRouteAutoPlay = resolveEffectiveAutoPlayForCurrentMedia(
+            autoPlayOnOpenEnabled = false,
+            autoPlayOverride = true,
+            hasPlayedAnyMediaInSession = false,
+        )
+        assertTrue(explicitRouteAutoPlay)
+        assertFalse(
+            shouldKeepCoverForManualStart(
+                playWhenReady = false,
+                currentPositionMs = 0L,
+                autoPlayEnabled = explicitRouteAutoPlay,
+                hasManualStartPlaybackIntent = false,
+                hasPlayedCurrentMedia = false,
+            ),
+        )
+    }
+
+    @Test
     fun coverWaitingForOutputFrameStaysAbovePlayerViewButBelowControls() {
         val waitingForOutput = resolveVideoPlayerCoverLayerZIndex(
             forceCoverDuringReturnAnimation = false,

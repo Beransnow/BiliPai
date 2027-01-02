@@ -120,7 +120,7 @@ internal fun BoxScope.VideoDetailFeedbackOverlayAdapter(
             engagementViewModel.cancelTripleCelebration(engagementState.tripleCelebrationId)
         }
     }
-    if ((engagementState.likeBurstVisible || engagementState.actionIndicator != null) && hasFeedbackSpace) {
+    if (engagementState.actionIndicator != null && hasFeedbackSpace) {
         // 即时反馈显示在互动图标上方。
         val likeIconBounds = LikeBurstAnchorRegistry.likeIcon.bounds
         val density = LocalDensity.current
@@ -261,24 +261,30 @@ internal fun BoxScope.VideoDetailFeedbackOverlayAdapter(
             .padding(end = safeEndPadding + 16.dp, bottom = feedbackBottomInsetDp.dp),
     )
 
-    LaunchedEffect(playbackViewModel) {
+    LaunchedEffect(playbackViewModel, feedbackContext) {
         playbackViewModel.coverSavedShareEvents.collect { (title, coverUrl) ->
-            snackbarHostState.currentSnackbarData?.dismiss()
-            val result = snackbarHostState.showSnackbar(
+            com.android.purebilibili.core.ui.AppStatusPillBus.showOrToast(
+                context = feedbackContext,
                 message = feedbackContext.getString(R.string.w10v_cover_saved),
-                actionLabel = feedbackContext.getString(R.string.w10v_share),
-                duration = androidx.compose.material3.SnackbarDuration.Short,
+                kind = com.android.purebilibili.core.ui.AppStatusPillKind.SUCCESS,
+                action = com.android.purebilibili.core.ui.AppStatusPillAction(
+                    label = feedbackContext.getString(R.string.w10v_share),
+                    onClick = {
+                        val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_SUBJECT, title)
+                            putExtra(android.content.Intent.EXTRA_TEXT, "$title\n$coverUrl")
+                        }
+                        feedbackContext.startActivity(
+                            android.content.Intent.createChooser(
+                                shareIntent,
+                                feedbackContext.getString(R.string.w10v_share_video_cover),
+                            )
+                        )
+                    },
+                ),
+                replaceKey = "video_cover_saved",
             )
-            if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
-                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(android.content.Intent.EXTRA_SUBJECT, title)
-                    putExtra(android.content.Intent.EXTRA_TEXT, "$title\n$coverUrl")
-                }
-                feedbackContext.startActivity(
-                    android.content.Intent.createChooser(shareIntent, feedbackContext.getString(R.string.w10v_share_video_cover))
-                )
-            }
         }
     }
     com.android.purebilibili.core.ui.components.AppSnackbarHost(

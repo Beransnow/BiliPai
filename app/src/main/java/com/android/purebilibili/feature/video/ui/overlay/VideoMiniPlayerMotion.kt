@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -98,6 +99,13 @@ internal fun MiniPlayerMotionTarget.interpolateTo(
         rotationDegrees = interpolate(rotationDegrees, other.rotationDegrees),
     )
 }
+
+internal data class MiniPlayerSharedReturnAnchor(
+    val bvid: String,
+    val cid: Long,
+    val windowBounds: Rect,
+    val cornerRadiusDp: Float,
+)
 
 internal class MiniPlayerFullscreenExpansion(
     val frame: VideoMiniPlayerHandoff,
@@ -267,6 +275,48 @@ internal class VideoMiniPlayerMotion(
     var fullscreenExpansion by mutableStateOf<MiniPlayerFullscreenExpansion?>(null)
         private set
 
+    var pendingDetailOpenAnchor: MiniPlayerSharedReturnAnchor? = null
+        private set
+
+    var sharedMiniLandingPending by mutableStateOf(false)
+        private set
+
+    var sharedMiniLandingBounceToken by mutableIntStateOf(0)
+        private set
+
+    private var sharedMiniLandingFallbackJob: Job? = null
+
+    fun recordDetailOpenAnchor(anchor: MiniPlayerSharedReturnAnchor) {
+        pendingDetailOpenAnchor = anchor
+    }
+
+    fun consumeDetailOpenAnchor(bvid: String, cid: Long): MiniPlayerSharedReturnAnchor? {
+        val current = pendingDetailOpenAnchor ?: return null
+        if (current.bvid != bvid || (cid > 0L && current.cid > 0L && current.cid != cid)) {
+            return null
+        }
+        pendingDetailOpenAnchor = null
+        return current
+    }
+
+    fun beginSharedContainerMiniLanding() {
+        sharedMiniLandingFallbackJob?.cancel()
+        sharedMiniLandingPending = true
+        sharedMiniLandingFallbackJob = scope.launch {
+            delay(420L)
+            completeSharedContainerMiniLanding()
+        }
+    }
+
+    fun completeSharedContainerMiniLanding() {
+        sharedMiniLandingFallbackJob?.cancel()
+        sharedMiniLandingFallbackJob = null
+        if (sharedMiniLandingPending) {
+            sharedMiniLandingPending = false
+            sharedMiniLandingBounceToken++
+        }
+    }
+
     fun expandFullscreen(
         view: PlayerView,
         card: MiniPlayerMotionTarget,
@@ -321,6 +371,9 @@ internal class VideoMiniPlayerMotion(
         videoAspectRatio: Float,
         cardLeftPx: Float?,
         entryFromLeft: Boolean,
+        preferredWidthDp: Float? = null,
+        preferredDockOnLeft: Boolean? = null,
+        preferredVerticalFraction: Float? = null,
         cornerRadiusDp: (MiniPlayerOverlayLayoutPolicy) -> Int,
     ): MiniPlayerMotionTarget? {
         val host = overlayHost?.takeIf { it.isAttached } ?: return null
@@ -335,9 +388,11 @@ internal class VideoMiniPlayerMotion(
             bottomInsetDp = layout.dragBottomInsetDp,
             videoAspectRatio = videoAspectRatio,
         )
+        val requestedWidthDp = (preferredWidthDp ?: layout.miniPlayerWidthDp.toFloat())
+            .coerceIn(resizeBounds.minWidthDp, resizeBounds.maxWidthDp)
         val dimensions = layout.dimensionsForWindow(
             videoAspectRatio = videoAspectRatio,
-            widthDp = layout.miniPlayerWidthDp.toFloat().coerceIn(resizeBounds.minWidthDp, resizeBounds.maxWidthDp),
+            widthDp = requestedWidthDp,
             screenWidthDp = windowWidthDp,
             screenHeightDp = windowHeightDp,
         )
@@ -354,6 +409,8 @@ internal class VideoMiniPlayerMotion(
                 outerPaddingPx = layout.outerPaddingDp.dp.toPx(),
                 topInsetPx = layout.dragTopInsetDp.dp.toPx(),
                 bottomInsetPx = layout.dragBottomInsetDp.dp.toPx(),
+                preferredDockOnLeft = preferredDockOnLeft,
+                preferredVerticalFraction = preferredVerticalFraction,
             )
             val x = if (layoutDirection == LayoutDirection.Ltr) {
                 offset.x.roundToInt()
